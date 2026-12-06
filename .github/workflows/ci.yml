@@ -1,0 +1,154 @@
+# CI for SEC-070..073. No repository secrets are used. Third-party actions are pinned by commit SHA
+# (human-readable version in the comment); Dependabot keeps them current (SEC-072).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  quality:
+    name: Lint, typecheck, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+
+  test:
+    name: Unit and integration tests (Postgres)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # Throwaway superuser for the job-local service container only; not a secret.
+          POSTGRES_PASSWORD: ci-superuser-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: ci-superuser-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Create databases and roles (scripts/setup-roles.sql, CR-1)
+        run: |
+          set -euo pipefail
+          OWNER_PW="$(openssl rand -hex 24)"
+          APP_PW="$(openssl rand -hex 24)"
+          echo "::add-mask::$OWNER_PW"
+          echo "::add-mask::$APP_PW"
+          psql -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE auction_dev' -c 'CREATE DATABASE auction_test'
+          psql -v ON_ERROR_STOP=1 -d postgres -v owner_password="$OWNER_PW" -v app_password="$APP_PW" -f scripts/setup-roles.sql
+          {
+            echo "DATABASE_URL=postgres://auction_app:${APP_PW}@localhost:5432/auction_dev"
+            echo "MIGRATION_DATABASE_URL=postgres://auction_owner:${OWNER_PW}@localhost:5432/auction_dev"
+            echo "TEST_DATABASE_URL=postgres://auction_app:${APP_PW}@localhost:5432/auction_test"
+            echo "TEST_MIGRATION_DATABASE_URL=postgres://auction_owner:${OWNER_PW}@localhost:5432/auction_test"
+          } >> "$GITHUB_ENV"
+
+      - name: Migrations 001-004 from an empty database
+        run: npm run migrate
+
+      - name: Unit and integration tests
+        run: npx vitest run --reporter=default --reporter=json --outputFile=vitest-results.json
+
+      - name: Fail if any test was skipped or no DB tests ran
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/check-no-skips.mjs vitest-results.json
+
+  security:
+    name: Audit, secrets, Semgrep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: npm audit (fail on high or critical)
+        run: npm audit --audit-level=high
+
+      # Gitleaks CLI from the official release, verified against its published checksum.
+      # (The gitleaks-action wrapper is not used: it needs a licence key for organisations.)
+      - name: gitleaks v8.30.1 (fail on any secret)
+        run: |
+          set -euo pipefail
+          V=8.30.1
+          SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          curl -fsSL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
+          echo "${SHA}  gitleaks.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/gitleaks" && tar -xzf gitleaks.tgz -C "$RUNNER_TEMP/gitleaks" gitleaks
+          rm gitleaks.tgz
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --redact --exit-code 1 --no-banner .
+
+      - name: Semgrep CE 1.188.0 (fail on high)
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --quiet semgrep==1.188.0
+          "$RUNNER_TEMP/semgrep-venv/bin/semgrep" scan \
+            --config p/javascript --config p/typescript --config p/owasp-top-ten \
+            --severity ERROR --error --metrics=off --exclude node_modules --exclude dist .
+
+  sbom:
+    name: SBOM (CycloneDX)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm sbom --sbom-format cyclonedx > sbom.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 90
