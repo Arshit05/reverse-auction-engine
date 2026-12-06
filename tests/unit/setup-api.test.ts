@@ -1,6 +1,6 @@
 // T05 pure helpers: field errors, invite tokens, seller home allow-list.
 import { describe, expect, it } from 'vitest';
-import { acceptInviteSchema, auctionInputSchema, inviteTokenSchema } from '../../src/shared/schemas.ts';
+import { acceptInviteSchema, auctionInputSchema, claimInviteSchema, inviteTokenSchema } from '../../src/shared/schemas.ts';
 import { sellerHome } from '../../src/server/api/auctions.ts';
 import { parseInput } from '../../src/server/api/http.ts';
 import { hashInviteToken, newInviteToken } from '../../src/server/api/invites.ts';
@@ -8,7 +8,7 @@ import { hashInviteToken, newInviteToken } from '../../src/server/api/invites.ts
 describe('parseInput field errors', () => {
   it('keys by dotted path and uses our codes', () => {
     const r = parseInput(acceptInviteSchema, {
-      email: 'a@example.com', password: 'x'.repeat(12),
+      email: 'a@example.com', password: 'x'.repeat(12), consent: true,
       profile: { companyName: 'Co', gstin: 'bad', contactName: 'N', contactPhone: 'abc' },
     });
     expect(r.ok).toBe(false);
@@ -31,10 +31,24 @@ describe('parseInput field errors', () => {
 
   it('accepts a GSTIN after upper-casing', () => {
     const r = parseInput(acceptInviteSchema, {
-      email: 'A@Example.com', password: 'x'.repeat(12),
+      email: 'A@Example.com', password: 'x'.repeat(12), consent: true,
       profile: { companyName: 'Co', gstin: ' 27aapfu0939f1zv ', contactName: 'N', contactPhone: '+919800000000' },
     });
     expect(r.ok && r.data.profile.gstin).toBe('27AAPFU0939F1ZV');
+  });
+
+  it('requires consent: true on accept and claim (SEC-088)', () => {
+    const base = {
+      email: 'a@example.com', password: 'x'.repeat(12),
+      profile: { companyName: 'Co', gstin: '27AAPFU0939F1ZV', contactName: 'N', contactPhone: '+919800000000' },
+    };
+    for (const consent of [undefined, false, 'true', 1]) {
+      const r = parseInput(acceptInviteSchema, { ...base, consent });
+      expect(r.ok ? null : r.error.fields).toEqual({ consent: 'consent_required' });
+    }
+    expect(parseInput(claimInviteSchema, { profile: base.profile, consent: true }).ok).toBe(true);
+    expect(parseInput(claimInviteSchema, { profile: base.profile }).ok).toBe(false);
+    expect(parseInput(claimInviteSchema, { profile: base.profile, consent: true, email: 'x@example.com' }).ok).toBe(false);
   });
 });
 

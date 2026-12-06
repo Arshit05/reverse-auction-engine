@@ -5,9 +5,9 @@ import { useState } from 'react';
 import { INVITE_LABEL_MAX } from '../../../shared/schemas.ts';
 import type { InviteLink, InviteList, InviteListItem } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
-import { errorMessage, formatIST } from './format.ts';
+import { formatIST } from './format.ts';
 import { checkInviteLabel, inviteActions, inviteCountsText, inviteLabelText, inviteStatusLabel } from './invite-format.ts';
-import { errorCode, FormError, useLoad } from './ui.tsx';
+import { caughtMessage, FormError, useLoad } from './ui.tsx';
 
 interface Props {
   auctionId: string;
@@ -31,7 +31,7 @@ export function InvitePanel({ auctionId, open, registeredCount, unusedCount, onC
     try {
       await action();
     } catch (e) {
-      setError(errorMessage(errorCode(e)));
+      setError(caughtMessage(e));
     } finally {
       await Promise.all([list.reload(), onChange()]);
       setBusy(false);
@@ -77,7 +77,7 @@ export function InvitePanel({ auctionId, open, registeredCount, unusedCount, onC
       <FormError message={error || list.error} />
       {list.data && list.data.invites.length === 0 && <p>No invite links yet.</p>}
       {list.data && list.data.invites.length > 0 && (
-        <div className="table-scroll">
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Invite links table, scroll sideways for more">
         <table>
           <caption>All invite links for this auction</caption>
           <thead>

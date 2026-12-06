@@ -3,7 +3,7 @@ import type pg from 'pg';
 import type { Id } from '../shared/types.ts';
 
 export type AuditType =
-  | 'login_succeeded' | 'login_failed' | 'buyer_seeded' | 'password_reset'
+  | 'login_succeeded' | 'login_failed' | 'account_created' | 'buyer_seeded' | 'password_reset'
   | 'invite_created' | 'invite_accepted' | 'invite_revoked' | 'profile_submitted' | 'profile_resubmitted'
   | 'seller_approved' | 'seller_rejected' | 'auction_published' | 'rules_accepted'
   | 'bid_accepted' | 'auction_cancelled' | 'auction_extended' | 'auction_closed'

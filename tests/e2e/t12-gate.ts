@@ -8,7 +8,7 @@ import pg from 'pg';
 import { io as connectSocket, type Socket } from 'socket.io-client';
 import { seedBuyer } from '../../scripts/seed-buyer.ts';
 
-const ORIGIN = 'http://localhost:5173';
+const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5173}`;
 const PASSWORD = `t12-${randomBytes(12).toString('base64url')}`;
 const SHOTS = process.argv[2] ?? '.';
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -37,12 +37,12 @@ class Api {
 }
 
 async function start() {
-  const env = { ...process.env, NODE_ENV: 'development', APP_ORIGIN: ORIGIN, PORT: '3000' } as Record<string, string | undefined>;
+  const env = { ...process.env, NODE_ENV: 'development', APP_ORIGIN: ORIGIN, PORT: process.env.E2E_API_PORT ?? '3000' } as Record<string, string | undefined>;
   delete env.TEST_DATABASE_URL;
   children.push(spawn(process.execPath, ['dist/server/index.js'], { env, stdio: 'ignore' }));
-  children.push(spawn(process.execPath, ['node_modules/vite/bin/vite.js'], { stdio: 'ignore' }));
+  children.push(spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--config', 'tests/e2e/vite.e2e.config.ts'], { stdio: 'ignore' }));
   for (let i = 0; i < 200; i += 1) {
-    try { if ((await fetch('http://localhost:3000/healthz')).status === 200 && (await fetch(`${ORIGIN}/login`)).status === 200) return; } catch { /* */ }
+    try { if ((await fetch(`http://localhost:${process.env.E2E_API_PORT ?? 3000}/healthz`)).status === 200 && (await fetch(`${ORIGIN}/login`)).status === 200) return; } catch { /* */ }
     await sleep(100);
   }
   throw new Error('server did not start');
@@ -82,10 +82,10 @@ async function main() {
       const company = `T12 Supplier ${i}`;
       const invs: string[] = [];
       for (const id of [A, N]) invs.push(String((await buyer.call('POST', `/auctions/${id}/invites`, {})).body!.url).split('/invite/')[1]!);
-      const r = await api.call('POST', `/invites/${invs[0]}/accept`, { email, password: PASSWORD, profile: { companyName: company, gstin: `27ABCDE${1000 + i}F1Z5`.slice(0, 15), contactName: `C${i}`, contactPhone: `+91987650000${i}` } });
+      const r = await api.call('POST', `/invites/${invs[0]}/accept`, { consent: true, email, password: PASSWORD, profile: { companyName: company, gstin: `27ABCDE${1000 + i}F1Z5`.slice(0, 15), contactName: `C${i}`, contactPhone: `+91987650000${i}` } });
       if (r.status !== 200) throw new Error(`accept ${r.status} ${r.raw}`);
       const p = (await api.call('GET', '/me')).body!;
-      await api.call('POST', `/invites/${invs[1]}/accept`, { email, password: PASSWORD, profile: { companyName: company, gstin: `27ABCDE${1000 + i}F1Z5`.slice(0, 15), contactName: `C${i}`, contactPhone: `+91987650000${i}` } });
+      await api.call('POST', `/invites/${invs[1]}/accept`, { consent: true, email, password: PASSWORD, profile: { companyName: company, gstin: `27ABCDE${1000 + i}F1Z5`.slice(0, 15), contactName: `C${i}`, contactPhone: `+91987650000${i}` } });
       sellers.push({ email, api, id: String(p.id), company });
     }
     await pool.query(`UPDATE seller_profiles SET status = 'approved' WHERE seller_id = ANY($1::uuid[])`, [sellers.map((s) => s.id)]);
@@ -97,12 +97,12 @@ async function main() {
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
     const ip = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
     await ip.goto(`${ORIGIN}/invite/${invTok}`);
-    record('invite page shows qty and unit', await hasText(ip, 'Quantity: 100 kg'));
+    record('invite page shows qty and unit', await hasText(ip, '100 kg'));
     const itx = await ip.innerText('body');
     record('invite page has no ceiling or reserve', !itx.match(/1,?000.|b900b|reserve price/i), itx.slice(0, 300));
     await ip.screenshot({ path: `${SHOTS}/invite-mobile.png`, fullPage: true });
     const raw = await (await fetch(`${ORIGIN}/api/invites/${invTok}`)).json() as Json;
-    record('invite api keys', JSON.stringify(Object.keys(raw).sort()) === JSON.stringify(['buyerName', 'expiresAt', 'product', 'qty', 'startAt', 'unit']), Object.keys(raw));
+    record('invite api keys', JSON.stringify(Object.keys(raw).sort()) === JSON.stringify(['buyerName', 'buyerSelfRegistered', 'expiresAt', 'product', 'qty', 'startAt', 'unit']), Object.keys(raw));
 
     // Bids once live.
     while (Date.now() < now.getTime() + 72_000) await sleep(500);

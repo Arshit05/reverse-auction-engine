@@ -17,12 +17,19 @@ export function createApp(ctx: AppContext, webRoot?: string): Express {
   app.use(
     helmet({
       contentSecurityPolicy: {
+        // Strict list from SEC-044 only: no helmet defaults (no 'unsafe-inline', https: or data: sources).
+        useDefaults: false,
         directives: {
           'default-src': ["'self'"],
           'script-src': ["'self'"],
+          'style-src': ["'self'"],
+          'img-src': ["'self'"],
+          'font-src': ["'self'"],
           'object-src': ["'none'"],
           'frame-ancestors': ["'none'"],
           'connect-src': ["'self'", 'wss:'],
+          'base-uri': ["'self'"],
+          'form-action': ["'self'"],
         },
       },
       strictTransportSecurity: { maxAge: 31_536_000 },

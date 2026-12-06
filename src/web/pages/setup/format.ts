@@ -19,12 +19,43 @@ export function istInputToIso(value: string): string {
 
 export type FieldErrors = Record<string, string>;
 
+/** Form logic of "Change start time": the PATCH body, or the error text to show under the input. */
+export function startTimeRequest(
+  value: string,
+  schema: z.ZodType,
+  name: string,
+): { body: { startAt: string } } | { errors: FieldErrors } {
+  const body = { startAt: istInputToIso(value) };
+  const invalid = fieldErrors(schema, body);
+  return Object.keys(invalid).length > 0 ? { errors: { [name]: invalid.startAt ?? '' } } : { body };
+}
+
 const codeMessages = new Map<string, string>([
   ['invalid_amount', 'Enter an amount above 0 in rupees, with at most 2 decimals.'],
   ['invalid_gstin', 'Enter a valid 15 character GSTIN.'],
   ['invalid_phone', 'Use digits only, with an optional leading +.'],
+  ['too_short', 'Use at least 12 characters.'],
+  ['too_long', 'Use at most 128 characters.'],
+  ['too_common', 'This password is too common. Choose a less guessable one.'],
+  ['same_as_email', 'The password must not be your email address.'],
   ['reserve_above_ceiling', 'Reserve cannot be higher than the ceiling.'],
+  ['start_in_past', 'The start time has already passed. Choose a start time in the future (IST).'],
+  ['too_few_invites', 'Invite at least 3 sellers before publishing.'],
 ]);
+
+/** Publish has no form fields; its field errors are shown as text on the auction card. */
+export function publishErrorMessage(error: ApiError): string | null {
+  const entries = Object.entries(error.fields ?? {});
+  if (entries.length === 0) return null;
+  return entries
+    .map(([key, code]) => {
+      if (code === 'start_in_past') {
+        return 'The start time has already passed. Use Change start time, or create a new auction.';
+      }
+      return fieldMessage(key.split('.').at(-1) ?? key, code);
+    })
+    .join(' ');
+}
 
 const nameMessages = new Map<string, string>([
   ['email', 'Enter a valid email address.'],
@@ -43,6 +74,8 @@ const nameMessages = new Map<string, string>([
   ['contactName', 'Enter the name of the contact person, up to 100 characters.'],
   ['contactPhone', 'Use digits only, with an optional leading +, up to 15 characters.'],
   ['reason', 'Give a reason of at least 10 characters.'],
+  ['acceptNotice', 'Tick the box to accept the terms and the data protection notice.'],
+  ['consent', 'Tick the box to share your company details with this buyer.'],
 ]);
 
 export function fieldMessage(name: string, code: string): string {
@@ -77,14 +110,23 @@ const errorMessages = new Map<ErrorCode, string>([
   ['forbidden', 'You are not allowed to do this.'],
   ['not_found', 'Not found.'],
   ['conflict', 'This is not possible in the current state. Reload the page and check.'],
+  ['email_taken', 'This email is already registered. Log in.'],
+  ['already_signed_in', 'You are already signed in. Log out first to create another account.'],
   ['invalid_credentials', 'Email or password is incorrect.'],
+  ['buyer_cannot_accept', 'Buyer accounts cannot accept invites. Use a seller account.'],
   ['invalid_invite', 'This invite link is not valid. Ask the buyer for a new one.'],
+  ['draft_cap', 'You have reached the limit of draft auctions. Publish or cancel one before creating another.'],
+  ['invite_cap', 'You have reached the limit of unused invite links. Revoke some or wait for them to be used or to expire.'],
   ['rate_limited', 'Too many attempts. Wait a while and try again.'],
   ['payload_too_large', 'The details are too long.'],
   ['service_unavailable', 'The service is unreachable. Try again.'],
 ]);
 
-export function errorMessage(code: ErrorCode): string {
+const serverMessageCodes = new Set<string>(['draft_cap', 'invite_cap']);
+
+/** For cap errors the server message is exact (it names the limit), so it wins over the generic text. */
+export function errorMessage(code: ErrorCode, serverMessage?: string): string {
+  if (serverMessage && serverMessageCodes.has(code)) return serverMessage;
   return errorMessages.get(code) ?? 'Something went wrong. Try again.';
 }
 

@@ -31,17 +31,22 @@ const STATUS = new Map<ErrorCode, number>(Object.entries({
   unauthenticated: 401,
   invalid_credentials: 401,
   forbidden: 403,
+  buyer_cannot_accept: 403,
   not_found: 404,
   invalid_invite: 404,
   conflict: 409,
+  email_taken: 409,
+  invite_cap: 409,
+  draft_cap: 409,
+  already_signed_in: 409,
   payload_too_large: 413,
   rate_limited: 429,
   internal_error: 500,
   service_unavailable: 503,
 } satisfies Record<ErrorCode, number>) as [ErrorCode, number][]);
 
-export function sendError(res: Response, error: ErrorCode, fields?: Record<string, string>): void {
-  const body: ApiError = fields ? { error, fields } : { error };
+export function sendError(res: Response, error: ErrorCode, fields?: Record<string, string>, message?: string): void {
+  const body: ApiError = { error, ...(fields && { fields }), ...(message && { message }) };
   res.status(STATUS.get(error) ?? 500).json(body);
 }
 

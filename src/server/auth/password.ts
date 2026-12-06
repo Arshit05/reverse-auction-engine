@@ -1,21 +1,23 @@
-// Password hashing (SEC-001) and policy (SEC-002).
+// Password hashing (SEC-001) and policy (SEC-002, SEC-081).
+import { readFileSync } from 'node:fs';
 import { hash, verify } from '@node-rs/argon2';
 import { PASSWORD_MAX, PASSWORD_MIN } from '../../shared/schemas.ts';
 
 // argon2id is the library default algorithm; the parameters are the OWASP minimum (19 MiB, t=2, p=1).
 const ARGON2_OPTIONS = { memoryCost: 19_456, timeCost: 2, parallelism: 1 };
 
-// Common passwords long enough to pass the length rule. Compared case-insensitively.
-const COMMON_PASSWORDS = new Set([
-  '123456789012', '1234567890123', '12345678901234', '123123123123', '111111111111',
-  '000000000000', '123456123456', '1q2w3e4r5t6y', '1qaz2wsx3edc', 'qwertyuiop12',
-  'qwertyuiop123', 'qwerty123456', 'qwertyqwerty', 'qwertyuiopasdfghjkl', 'asdfghjkl123',
-  'password1234', 'password12345', 'password123456', 'passwordpassword', 'password@123',
-  'p@ssw0rd1234', 'passw0rd1234', 'iloveyou1234', 'welcome12345', 'welcome@1234',
-  'admin1234567', 'administrator', 'letmein12345', 'changeme1234', 'abcdefghijkl',
-  'abc123456789', 'aaaaaaaaaaaa', 'football1234', 'sunshine1234', 'princess1234',
-  'trustno1trustno1', 'monkey123456', 'dragon123456', 'india@123456', 'indiaindia123',
-]);
+// Blocklist vendored from SecLists (MIT, see the header of common-passwords.txt). Loaded once at startup.
+// The path is a fixed repository file, never user input.
+const BLOCKLIST_URL = new URL('./common-passwords.txt', import.meta.url);
+
+/** Parses the blocklist file: one lower-case entry per line, lines starting with # are comments. */
+export function parseBlocklist(text: string): Set<string> {
+  const entries = text.split(/\r?\n/).filter((line) => line !== '' && !line.startsWith('#'));
+  return new Set(entries);
+}
+
+// eslint-disable-next-line security/detect-non-literal-fs-filename
+const COMMON_PASSWORDS = parseBlocklist(readFileSync(BLOCKLIST_URL, 'utf8'));
 
 export type PasswordProblem = 'too_short' | 'too_long' | 'too_common' | 'same_as_email';
 

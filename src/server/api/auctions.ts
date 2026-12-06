@@ -2,7 +2,7 @@
 import { Router, type Request } from 'express';
 import type pg from 'pg';
 import { sellerVisibleState } from '../../shared/rules.ts';
-import { acceptRulesSchema, auctionInputSchema, emptyBodySchema, type AuctionData } from '../../shared/schemas.ts';
+import { acceptRulesSchema, auctionInputSchema, emptyBodySchema, startTimeSchema, type AuctionData } from '../../shared/schemas.ts';
 import type {
   ApprovalStatus, AuctionState, AuctionTerms, BuyerAuctionItem, Id, SellerHomeItem,
 } from '../../shared/types.ts';
@@ -16,6 +16,17 @@ import { iso, parseInput, sendError } from './http.ts';
 import { INVITED_SQL, REGISTERED_SQL, UNUSED_SQL } from './setup-db.ts';
 
 export const MIN_INVITED_TO_PUBLISH = 3; // AR-14
+export const MAX_UNUSED_INVITES = 50; // SEC-089
+export const MAX_DRAFT_AUCTIONS = 10; // SEC-089
+export const CAP_MESSAGES = {
+  invite_cap: `You have ${MAX_UNUSED_INVITES} unused invite links. Revoke some or wait for them to be used or to expire, then try again.`,
+  draft_cap: `You have ${MAX_DRAFT_AUCTIONS} draft auctions. Publish or cancel one before creating another.`,
+} as const;
+
+/** Serialises cap checks per buyer. NO KEY UPDATE: conflicts with itself but not with FK inserts. Locks last (after any auction lock). */
+export async function lockBuyer(db: Pick<pg.ClientBase, 'query'>, buyerId: Id): Promise<void> {
+  await db.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [buyerId]);
+}
 const RULES_OPEN_STATES: readonly AuctionState[] = ['draft', 'scheduled', 'live'];
 
 interface TermsRow {
@@ -96,7 +107,12 @@ export function auctionsRouter(ctx: AppContext): Router {
     if (!parsed.ok) return void res.status(400).json(parsed.error);
     const user = currentUser(req)!;
     const id = await withTransaction(pool, async (client) => {
-      if (!(await startIsFuture(client, parsed.data.startAt))) return null;
+      if (!(await startIsFuture(client, parsed.data.startAt))) return 'past' as const;
+      await lockBuyer(client, user.id);
+      const drafts = await client.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM auctions WHERE buyer_id = $1 AND state = 'draft'`, [user.id],
+      );
+      if ((drafts.rows[0]?.n ?? 0) >= MAX_DRAFT_AUCTIONS) return 'cap' as const;
       const r = await client.query<{ id: Id }>(
         `INSERT INTO auctions (buyer_id, product, qty, unit, delivery_terms, ceiling_paise, reserve_paise,
            step_paise, start_at, duration_min, end_at, tc_version)
@@ -106,19 +122,31 @@ export function auctionsRouter(ctx: AppContext): Router {
       );
       return r.rows[0]!.id;
     });
-    if (!id) return sendError(res, 'invalid_input', { startAt: 'start_in_past' });
+    if (id === 'past') return sendError(res, 'invalid_input', { startAt: 'start_in_past' });
+    if (id === 'cap') return sendError(res, 'draft_cap', undefined, CAP_MESSAGES.draft_cap);
     res.status(201).json({ id });
   });
 
   // Draft only; replaces all terms (AR-12: terms never change once published).
   router.patch('/auctions/:id', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
-    const parsed = parseInput(auctionInputSchema, req.body);
-    if (!parsed.ok) return void res.status(400).json(parsed.error);
+    const startOnly = parseInput(startTimeSchema, req.body);
+    const parsed = startOnly.ok ? null : parseInput(auctionInputSchema, req.body);
+    if (parsed && !parsed.ok) return void res.status(400).json(parsed.error);
     const outcome = await withTransaction(pool, async (client) => {
       const r = await client.query<{ state: AuctionState }>('SELECT state FROM auctions WHERE id = $1 FOR UPDATE', [
         auctionId(req),
       ]);
       if (r.rows[0]?.state !== 'draft') return 'conflict' as const;
+      if (startOnly.ok) {
+        if (!(await startIsFuture(client, startOnly.data.startAt))) return 'past' as const;
+        await client.query(
+          `UPDATE auctions SET start_at = $2, end_at = $2::timestamptz + make_interval(mins => duration_min)
+           WHERE id = $1`,
+          [auctionId(req), startOnly.data.startAt],
+        );
+        return 'ok' as const;
+      }
+      if (!parsed?.ok) return 'conflict' as const;
       if (!(await startIsFuture(client, parsed.data.startAt))) return 'past' as const;
       await client.query(
         `UPDATE auctions SET product = $2, qty = $3, unit = $4, delivery_terms = $5, ceiling_paise = $6,

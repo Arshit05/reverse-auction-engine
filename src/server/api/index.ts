@@ -8,10 +8,12 @@ import { cancelRouter } from './cancel.ts';
 import { invitesRouter } from './invites.ts';
 import { resultsRouter } from './results.ts';
 import { sellersRouter } from './sellers.ts';
+import { signupRouter } from './signup.ts';
 import { snapshotsRouter } from './snapshots.ts';
 
 const routers = [
   authRouter, // T04: /login, /logout, /me
+  signupRouter, // T23: /signup
   auctionsRouter, // T05: create, edit, publish, list, accept-rules
   invitesRouter, // T05: invite create, validate, accept
   sellersRouter, // T05: profile, approve, reject

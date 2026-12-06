@@ -38,6 +38,13 @@ export function isOpen(state: AuctionState | SellerAuctionState): boolean {
   return state === 'scheduled' || state === 'live';
 }
 
+/** The last two minutes of a live auction read as "closing soon" (display only; the server decides when it ends). */
+export const CLOSING_SOON_MS = 120_000;
+
+export function isClosingSoon(state: AuctionState | SellerAuctionState, leftMs: number | null): boolean {
+  return state === 'live' && leftMs !== null && leftMs > 0 && leftMs <= CLOSING_SOON_MS;
+}
+
 const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', timeStyle: 'medium' });
 
 export function timeIST(iso: string): string {

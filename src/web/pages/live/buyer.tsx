@@ -5,9 +5,11 @@ import { formatINR } from '../../../shared/money.ts';
 import { cancelSchema, rejectSellerSchema } from '../../../shared/schemas.ts';
 import type { BuyerSellerRow, BuyerSnapshot } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
+import { Button } from '../../components/Button.tsx';
+import { Notice } from '../../components/Notice.tsx';
 import { errorMessage } from '../setup/format.ts';
 import { errorCode, FormError, SignedIn } from '../setup/ui.tsx';
-import { ConnectionBanner, Ended, money, Summary } from './common.tsx';
+import { AuctionFacts, ConnectionBanner, Ended, money, Stat, Summary } from './common.tsx';
 import { isOpen } from './format.ts';
 import { useRoom } from './useRoom.ts';
 
@@ -17,7 +19,7 @@ export function BuyerRoom() {
   const { auctionId = '' } = useParams();
   return (
     <SignedIn role="buyer">
-      <p>
+      <p className="back-link">
         <Link to="/buyer">Back to my auctions</Link>
       </p>
       <Room key={auctionId} auctionId={auctionId} />
@@ -37,6 +39,7 @@ function Room({ auctionId }: { auctionId: string }) {
           <Ended snapshot={snapshot} role="buyer" />
           <Prices snapshot={snapshot} />
           <Sellers snapshot={snapshot} live={room.live} refresh={room.refresh} />
+          <AuctionFacts snapshot={snapshot} />
           {(isOpen(snapshot.state) || snapshot.state === 'draft') && (
             <Cancel auctionId={snapshot.id} live={room.live} refresh={room.refresh} />
           )}
@@ -47,27 +50,26 @@ function Room({ auctionId }: { auctionId: string }) {
 }
 
 function Prices({ snapshot }: { snapshot: BuyerSnapshot }) {
+  const none = snapshot.l1Paise === null;
   return (
-    <section>
+    <section className="live-stats live-stats--buyer">
       <h2>Prices</h2>
-      {snapshot.l1Paise === null && <p>No bids yet.</p>}
-      <dl>
-        <dt>Best price</dt>
-        <dd>{money(snapshot.l1Paise)}</dd>
-        <dt>Savings against ceiling</dt>
-        <dd>
+      {none && <p>No bids yet.</p>}
+      <dl className="live-stats__grid">
+        <Stat label="Best price" className={none ? 'live-stat--hero live-stat--empty' : 'live-stat--hero'}>
+          {money(snapshot.l1Paise)}
+        </Stat>
+        <Stat label="Savings against ceiling" className="live-stat--wide">
           {snapshot.savingsPaise === null
             ? 'None'
             : `${formatINR(snapshot.savingsPaise)} per ${snapshot.unit}; ${formatINR(
                 BigInt(snapshot.savingsPaise) * BigInt(snapshot.qty),
               )} total`}
-        </dd>
-        <dt>Ceiling / minimum step</dt>
-        <dd>
+        </Stat>
+        <Stat label="Ceiling / minimum step">
           {formatINR(snapshot.ceilingPaise)} / {formatINR(snapshot.stepPaise)}
-        </dd>
-        <dt>Reserve (hidden from sellers)</dt>
-        <dd>{money(snapshot.reservePaise)}</dd>
+        </Stat>
+        <Stat label="Reserve (hidden from sellers)">{money(snapshot.reservePaise)}</Stat>
       </dl>
     </section>
   );
@@ -115,7 +117,7 @@ function Sellers({ snapshot, live, refresh }: { snapshot: BuyerSnapshot } & Acti
           <p>No bids yet.</p>
         ) : (
           <div className="table-scroll">
-          <table>
+          <table className="ranking">
             <thead>
               <tr>
                 <th>Rank</th>
@@ -126,7 +128,7 @@ function Sellers({ snapshot, live, refresh }: { snapshot: BuyerSnapshot } & Acti
             </thead>
             <tbody>
               {ranked.map((s) => (
-                <tr key={s.invitationId}>
+                <tr key={s.invitationId} className={s.rank === 1 ? 'row--lead' : undefined}>
                   <td>{s.rank}</td>
                   <td>{s.companyName}</td>
                   <td>{money(s.bestPaise)}</td>
@@ -156,8 +158,12 @@ function Sellers({ snapshot, live, refresh }: { snapshot: BuyerSnapshot } & Acti
       <section>
         <h2>Supplier approvals</h2>
         <p>Approved: {snapshot.approvedCount}</p>
-        {open && snapshot.approvedCount < 3 && <p role="status">Warning: fewer than 3 approved sellers.</p>}
-        <p>GSTIN is checked for format only. Check each supplier yourself. Approval cannot be revoked.</p>
+        {open && snapshot.approvedCount < 3 && (
+          <Notice tone="warning" role="status">
+            <p>Warning: fewer than 3 approved sellers.</p>
+          </Notice>
+        )}
+        <p className="hint">GSTIN is checked for format only. Check each supplier yourself. Approval cannot be revoked.</p>
         {approvals.length === 0 && <p>Nothing waiting for a decision.</p>}
         {approvals.map((s) => (
           <Approval key={s.invitationId} auctionId={snapshot.id} seller={s} live={live} refresh={refresh} />
@@ -182,9 +188,11 @@ function Approval({ auctionId, seller, live, refresh }: { auctionId: string; sel
         <br />
         {seller.contactName}, {seller.contactPhone}, {seller.email}
       </p>
-      <button type="button" disabled={disabled} onClick={() => void action.run(`${base}/approve`)}>
-        Approve {seller.companyName}
-      </button>
+      <div className="actions">
+        <Button type="button" disabled={disabled} onClick={() => void action.run(`${base}/approve`)}>
+          Approve {seller.companyName}
+        </Button>
+      </div>
       {seller.status === 'pending' && (
         <form
           onSubmit={(event) => {
@@ -197,7 +205,9 @@ function Approval({ auctionId, seller, live, refresh }: { auctionId: string; sel
             <label htmlFor={id}>Reason for rejection (the seller sees it)</label>
             <input id={id} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
           </div>
-          <button disabled={disabled}>Reject {seller.companyName}</button>
+          <Button variant="danger" disabled={disabled}>
+            Reject {seller.companyName}
+          </Button>
         </form>
       )}
       <FormError message={action.error} />
@@ -210,7 +220,7 @@ function Cancel({ auctionId, live, refresh }: { auctionId: string } & Actions) {
   const [confirming, setConfirming] = useState(false);
   const action = useAction(refresh);
   return (
-    <section>
+    <section className="danger-zone">
       <h2>Cancel auction</h2>
       <form
         onSubmit={(event) => {
@@ -232,22 +242,29 @@ function Cancel({ auctionId, live, refresh }: { auctionId: string } & Actions) {
             }}
           />
         </div>
-        {!confirming && <button disabled={!live || action.busy}>Cancel auction</button>}
+        {!confirming && (
+          <Button variant="danger" disabled={!live || action.busy}>
+            Cancel auction
+          </Button>
+        )}
       </form>
       {confirming && (
-        <p>
-          Cancelling is final: there will be no winner and all bids are released.{' '}
-          <button
-            type="button"
-            disabled={!live || action.busy}
-            onClick={() => void action.run(`/auctions/${encodeURIComponent(auctionId)}/cancel`, { reason })}
-          >
-            Yes, cancel the auction
-          </button>{' '}
-          <button type="button" onClick={() => setConfirming(false)}>
-            Keep it
-          </button>
-        </p>
+        <Notice tone="danger">
+          <p>Cancelling is final: there will be no winner and all bids are released.</p>
+          <div className="actions">
+            <Button
+              type="button"
+              variant="danger"
+              disabled={!live || action.busy}
+              onClick={() => void action.run(`/auctions/${encodeURIComponent(auctionId)}/cancel`, { reason })}
+            >
+              Yes, cancel the auction
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => setConfirming(false)}>
+              Keep it
+            </Button>
+          </div>
+        </Notice>
       )}
       <FormError message={action.error} />
     </section>

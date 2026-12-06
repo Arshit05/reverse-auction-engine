@@ -2,7 +2,7 @@
 import { Router, type Request, type Response } from 'express';
 import type pg from 'pg';
 import { emptyBodySchema, idSchema, profileSchema, rejectSellerSchema } from '../../shared/schemas.ts';
-import type { Id } from '../../shared/types.ts';
+import type { Id, LatestProfile } from '../../shared/types.ts';
 import { writeAudit } from '../audit.ts';
 import { requireAuctionAccess, requireRole } from '../auth/guards.ts';
 import { currentUser } from '../auth/session.ts';
@@ -16,6 +16,23 @@ type Decision = { kind: 'approve' } | { kind: 'reject'; reason: string };
 export function sellersRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
+
+  // T24 (SEC-086d): the caller's own most recent details, to pre-fill a new invite. Nothing about other buyers.
+  router.get('/profile/latest', requireRole('seller'), async (req, res) => {
+    const user = currentUser(req)!;
+    const r = await pool.query<{ company_name: string; gstin: string; contact_name: string; contact_phone: string }>(
+      `SELECT company_name, gstin, contact_name, contact_phone FROM seller_profiles
+       WHERE seller_id = $1 ORDER BY updated_at DESC LIMIT 1`,
+      [user.id],
+    );
+    const row = r.rows[0];
+    const body: LatestProfile = {
+      profile: row
+        ? { companyName: row.company_name, gstin: row.gstin, contactName: row.contact_name, contactPhone: row.contact_phone }
+        : null,
+    };
+    res.json(body);
+  });
 
   // Seller corrects details for one buyer; back to Pending. Approved details are locked.
   router.put('/profile/:buyerId', requireRole('seller'), async (req, res) => {

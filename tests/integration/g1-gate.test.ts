@@ -48,8 +48,11 @@ describe.skipIf(!url)('G1 gate', () => {
   let pwHash: string;
 
   const future = (hours = 24) => new Date(Date.now() + hours * 3600_000).toISOString();
+  // New-account invite accepts count toward the per-IP sign-up limit (SEC-082): each gets its own client IP.
   const post = (agent: Agent, path: string, body: unknown = {}) =>
-    agent.post(`/api${path}`).set('Origin', ORIGIN).send(body as object);
+    agent.post(`/api${path}`).set('Origin', ORIGIN)
+      .set('X-Forwarded-For', path.endsWith('/accept') ? `10.${randomBytes(3).join('.')}` : '127.0.0.1')
+      .send(body as object);
   const login = async (email: string) => {
     const agent = request.agent(app);
     const res = await post(agent, '/login', { email, password });
@@ -335,12 +338,12 @@ describe.skipIf(!url)('G1 gate', () => {
       const keep = (res: request.Response) => { seen.push(JSON.stringify(res.body), JSON.stringify(res.headers)); return res; };
 
       keep(await sA.get(`/api/invites/${tA}`));
-      const accA = keep(await post(sA, `/invites/${tA}/accept`, {
+      const accA = keep(await post(sA, `/invites/${tA}/accept`, { consent: true,
         email: `leaka_${randomBytes(4).toString('hex')}@example.com`, password,
         profile: { companyName: 'Alpha Co', gstin: '27AAPFU0939F1ZV', contactName: 'A', contactPhone: '9800000000' },
       }));
       expect(accA.status).toBe(200);
-      const accB = await post(sB, `/invites/${tB}/accept`, {
+      const accB = await post(sB, `/invites/${tB}/accept`, { consent: true,
         email: sellerB.email, password,
         profile: { companyName: sellerB.company, gstin: sellerB.gstin, contactName: 'B', contactPhone: '9811111111' },
       });
@@ -397,7 +400,7 @@ describe.skipIf(!url)('G1 gate', () => {
       })).body.id as Id;
       const tok = ((await post(a, `/auctions/${id}/invites`)).body.url as string).split('/invite/')[1]!;
       const seller = request.agent(app);
-      const acc = await post(seller, `/invites/${tok}/accept`, {
+      const acc = await post(seller, `/invites/${tok}/accept`, { consent: true,
         email: `role_${randomBytes(4).toString('hex')}@example.com`, password,
         profile: { companyName: 'Role Co', gstin: '27AAPFU0939F1ZV', contactName: 'R', contactPhone: '9800000000' },
       });
@@ -490,7 +493,7 @@ describe.skipIf(!url)('G1 gate', () => {
       const tok = ((await post(a, `/auctions/${id}/invites`)).body.url as string).split('/invite/')[1]!;
       const emails = Array.from({ length: 5 }, () => `race_${randomBytes(4).toString('hex')}@example.com`);
       const results = await Promise.all(emails.map((email) =>
-        post(request.agent(app), `/invites/${tok}/accept`, { email, password, profile })));
+        post(request.agent(app), `/invites/${tok}/accept`, { consent: true, email, password, profile })));
       const statuses = results.map((r) => r.status);
       expect(statuses.filter((s) => s === 200)).toHaveLength(1);
       for (const r of results.filter((x) => x.status !== 200)) expect(r.body).toEqual({ error: 'invalid_invite' });
@@ -506,7 +509,7 @@ describe.skipIf(!url)('G1 gate', () => {
       const id = await liveAuction();
       const mint = async () => ((await post(a, `/auctions/${id}/invites`)).body.url as string).split('/invite/')[1]!;
       const used = await mint();
-      expect((await post(request.agent(app), `/invites/${used}/accept`, {
+      expect((await post(request.agent(app), `/invites/${used}/accept`, { consent: true,
         email: `u_${randomBytes(4).toString('hex')}@example.com`, password, profile,
       })).status).toBe(200);
       const expired = await mint();
@@ -525,7 +528,7 @@ describe.skipIf(!url)('G1 gate', () => {
       const answers = new Set<string>();
       for (const t of [used, expired, tampered, onCancelled, 'short']) {
         const g = await request(app).get(`/api/invites/${t}`);
-        const p = await post(request.agent(app), `/invites/${t}/accept`, {
+        const p = await post(request.agent(app), `/invites/${t}/accept`, { consent: true,
           email: `x_${randomBytes(4).toString('hex')}@example.com`, password, profile,
         });
         answers.add(`${g.status} ${JSON.stringify(g.body)}`);
@@ -543,12 +546,14 @@ describe.skipIf(!url)('G1 gate', () => {
       const id = await liveAuction();
       const existing = await readySeller(await liveAuction());
       const tok = ((await post(a, `/auctions/${id}/invites`)).body.url as string).split('/invite/')[1]!;
-      const wrong = await post(request.agent(app), `/invites/${tok}/accept`, { email: existing.email, password: 'x'.repeat(16), profile });
+      const wrong = await post(request.agent(app), `/invites/${tok}/accept`, { consent: true, email: existing.email, password: 'x'.repeat(16), profile });
       expect(wrong.status).toBe(401);
-      const asBuyer = await post(request.agent(app), `/invites/${tok}/accept`, { email: 'g1.buyer.b@example.com', password, profile });
-      expect(asBuyer.status).toBe(401);
-      expect(asBuyer.body).toEqual(wrong.body);
-      const ok = await post(request.agent(app), `/invites/${tok}/accept`, { email: existing.email, password, profile });
+      const asBuyer = await post(request.agent(app), `/invites/${tok}/accept`, { consent: true, email: 'g1.buyer.b@example.com', password, profile });
+      expect(asBuyer.status).toBe(403); // rev 5 (SEC-086c): only after the correct buyer password
+      expect(asBuyer.body).toEqual({ error: 'buyer_cannot_accept' });
+      const buyerWrong = await post(request.agent(app), `/invites/${tok}/accept`, { consent: true, email: 'g1.buyer.b@example.com', password: 'x'.repeat(16), profile });
+      expect(buyerWrong.body).toEqual(wrong.body);
+      const ok = await post(request.agent(app), `/invites/${tok}/accept`, { consent: true, email: existing.email, password, profile });
       expect(ok.status).toBe(200);
       expect(ok.body.id).toBe(existing.userId);
       // The token is consumed: nobody else can join with it.

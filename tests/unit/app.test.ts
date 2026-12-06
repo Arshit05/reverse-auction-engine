@@ -22,6 +22,12 @@ describe('app', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-security-policy']).toContain("script-src 'self'");
     expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    const directives = String(res.headers['content-security-policy']).split(';').map((d) => d.trim());
+    expect(directives).toContain("style-src 'self'");
+    expect(directives).toContain("img-src 'self'");
+    expect(directives).toContain("font-src 'self'");
+    expect(directives).toContain("connect-src 'self' wss:");
+    expect(res.headers['content-security-policy']).not.toMatch(/unsafe-inline|unsafe-eval|https:|data:/);
     expect(res.headers['referrer-policy']).toBe('no-referrer');
     expect(res.headers['strict-transport-security']).toContain('max-age=31536000');
     expect(res.headers['x-powered-by']).toBeUndefined();

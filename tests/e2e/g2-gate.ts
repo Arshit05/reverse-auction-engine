@@ -165,7 +165,7 @@ async function inviteLink(buyer: Api, auctionId: string): Promise<string> {
 
 async function acceptInvite(s: Omit<Seller, 'api' | 'id'> & { api?: Api }, token: string): Promise<Seller> {
   const api = s.api ?? new Api();
-  const r = await api.call('POST', `/invites/${token}/accept`, {
+  const r = await api.call('POST', `/invites/${token}/accept`, { consent: true,
     email: s.email, password: PASSWORD,
     profile: { companyName: s.company, gstin: s.gstin, contactName: s.contactName, contactPhone: s.phone },
   });
@@ -439,7 +439,10 @@ async function main() {
       audit.rows.map((r) => ({ ip: r.ip ? 'set' : null, data: r.data })));
 
     // Wait until live.
-    await Promise.all([bw, ...sw].map((w) => waitText(w.page, 'Time left', 90_000)));
+    await Promise.all([bw, ...sw].map((w) => waitText(w.page, 'Time left', 90_000))).catch(async (e) => {
+      for (const w of [bw, ...sw]) console.log('DEBUG page text:', (await w.page.innerText('body')).replace(/\s+/g, ' ').slice(0, 400));
+      throw e;
+    });
     await probe('fr20m.no-bids-yet', async () => (await sw[0]!.page.innerText('body')).includes('No bids yet.'));
 
     // Pending, non-invited, buyer and hostile bids over the socket (SEC criterion 4/5).

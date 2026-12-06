@@ -10,8 +10,8 @@ import pg from 'pg';
 import { io as connectSocket, type Socket } from 'socket.io-client';
 import { seedBuyer } from '../../scripts/seed-buyer.ts';
 
-const PORT = 3000; // API; Vite dev server (5173) serves the web app and proxies to it
-const ORIGIN = `http://localhost:5173`;
+const PORT = Number(process.env.E2E_API_PORT ?? 3000); // API; Vite (E2E_WEB_PORT, default 5173) serves the web app and proxies to it
+const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5173}`;
 const PASSWORD = `t22-${randomBytes(12).toString('base64url')}`;
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -27,7 +27,7 @@ async function startServer() {
   const env: Record<string, string | undefined> = { ...process.env, NODE_ENV: 'development', APP_ORIGIN: ORIGIN, PORT: String(PORT) };
   delete env.TEST_DATABASE_URL;
   server = spawn(process.execPath, ['dist/server/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js'], { stdio: 'ignore' });
+  vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--config', 'tests/e2e/vite.e2e.config.ts'], { stdio: 'ignore' });
   let log = '';
   server.stdout?.on('data', (d) => (log += d));
   server.stderr?.on('data', (d) => (log += d));
@@ -42,8 +42,9 @@ async function startServer() {
 
 class Api {
   cookie = '';
+  readonly ip = `10.${1 + (randomBytes(1)[0]! % 250)}.${randomBytes(1)[0]}.${1 + (randomBytes(1)[0]! % 250)}`; // distinct client IP: sign-up limits are per IP (SEC-082)
   async call(method: string, path: string, body?: unknown) {
-    const headers: Record<string, string> = { Origin: ORIGIN };
+    const headers: Record<string, string> = { Origin: ORIGIN, 'X-Forwarded-For': this.ip };
     if (this.cookie) headers.Cookie = this.cookie;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     let res = await fetch(`${ORIGIN}/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -83,7 +84,7 @@ async function join(buyer: Api, auctionId: string): Promise<Seller> {
   const idn = identity();
   const tok = (await newInvite(buyer, auctionId)).token;
   const api = new Api();
-  const r = await api.call('POST', `/invites/${tok}/accept`, {
+  const r = await api.call('POST', `/invites/${tok}/accept`, { consent: true,
     email: idn.email, password: PASSWORD,
     profile: { companyName: idn.company, gstin: idn.gstin, contactName: idn.contactName, contactPhone: idn.phone },
   });
@@ -133,7 +134,7 @@ async function main() {
     for (let i = 0; i < 3; i += 1) {
       const s = await join(buyer, N);
       const tok = (await newInvite(buyer, R)).token;
-      const r = await s.api.call('POST', `/invites/${tok}/accept`, { email: s.email, password: PASSWORD, profile: s.profile });
+      const r = await s.api.call('POST', `/invites/${tok}/accept`, { consent: true, email: s.email, password: PASSWORD, profile: s.profile });
       if (r.status !== 200) throw new Error(`existing seller accept R ${r.status} ${r.raw}`);
       closeSellers.push(s);
     }
@@ -209,8 +210,11 @@ async function main() {
 
     // Publish: confirm dialog, Cancel keeps draft, Publish anyway publishes.
     await c.getByRole('button', { name: 'Publish', exact: true }).click();
-    const dlg = c.getByRole('alertdialog', { name: 'Confirm publish' });
+    // U09: the redesign (U04) dropped aria-label="Confirm publish" from this dialog (defect U09-1). Find it by role only so
+    // the rest of the flow still runs, and record the lost accessible name as its own check.
+    const dlg = c.getByRole('alertdialog');
     await dlg.waitFor({ timeout: 5000 });
+    record('t18.confirm-dialog-has-accessible-name', (await c.getByRole('alertdialog', { name: 'Confirm publish' }).count()) === 1, 'alertdialog name "Confirm publish" (U09-1)');
     record('t18.confirm-shown', /Only 0 of your invited sellers are approved\. Publish anyway\?/.test(await dlg.innerText()), '');
     await dlg.getByRole('button', { name: 'Cancel' }).click();
     const stillDraft = (await pool.query('SELECT state FROM auctions WHERE id = $1', [P])).rows[0].state;
@@ -263,7 +267,7 @@ async function main() {
     await waitText(bp, 'T22 Publish Approved');
     const qc = card(bp, 'T22 Publish Approved');
     const qt2 = await qc.innerText();
-    record('t18.no-explanation-when-3-approved', !/Publishing needs 3/.test(qt2) && /Approved: 3/.test(qt2), qt2.replace(/\s+/g, ' ').slice(0, 200));
+    record('t18.no-explanation-when-3-approved', !/Publishing needs 3/.test(qt2) && /Approved\s+3/.test(qt2), qt2.replace(/\s+/g, ' ').slice(0, 200));
     await qc.getByRole('button', { name: 'Publish', exact: true }).click();
     const qState = await waitState(pool, Q, 'scheduled');
     record('t18.publish-direct-no-confirm', qState === 'scheduled' && (await bp.getByRole('alertdialog').count()) === 0, qState);
@@ -306,7 +310,7 @@ async function main() {
     const gammaLink = await newInvite(buyer, I, { label: 'Delta Co' });
     const dSeller = new Api();
     const id4 = identity();
-    const acc = await dSeller.call('POST', `/invites/${gammaLink.token}/accept`, { email: id4.email, password: PASSWORD, profile: { companyName: id4.company, gstin: id4.gstin, contactName: id4.contactName, contactPhone: id4.phone } });
+    const acc = await dSeller.call('POST', `/invites/${gammaLink.token}/accept`, { consent: true, email: id4.email, password: PASSWORD, profile: { companyName: id4.company, gstin: id4.gstin, contactName: id4.contactName, contactPhone: id4.phone } });
     await bp.reload();
     await waitText(bp, 'T22 Invite Lab');
     ic = card(bp, 'T22 Invite Lab');
@@ -328,7 +332,7 @@ async function main() {
     const bogus = randomBytes(32).toString('base64url');
     const probe = async (tok: string) => {
       const g = await fetch(`${ORIGIN}/api/invites/${tok}`);
-      const acceptBody = { email: `t22.x.${randomBytes(3).toString('hex')}@example.com`, password: PASSWORD, profile: { companyName: 'X Co', gstin: '27AAQZP1234K1Z5', contactName: 'X', contactPhone: '+919800000000' } };
+      const acceptBody = { consent: true, email: `t22.x.${randomBytes(3).toString('hex')}@example.com`, password: PASSWORD, profile: { companyName: 'X Co', gstin: '27AAQZP1234K1Z5', contactName: 'X', contactPhone: '+919800000000' } };
       const a = await fetch(`${ORIGIN}/api/invites/${tok}/accept`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: ORIGIN }, body: JSON.stringify(acceptBody) });
       return { get: [g.status, await g.text()], accept: [a.status, await a.text()] };
     };

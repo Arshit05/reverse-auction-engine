@@ -1,5 +1,7 @@
 # Reverse Auction Engine
 
+In the app the product is called **Dippr** ("the lowest bid wins"); "Reverse Auction Engine" remains the working name of this repository.
+
 A web app where a buyer invites suppliers to a live, timed, reverse auction: the price only goes down, and the lowest valid bid at the close wins. Buyers see who bids what. Suppliers see only their own bids, their rank and the lowest price, never other suppliers' identities. Money is handled in whole paise, and every bid and award is recorded in an insert-only audit trail.
 
 **This package runs on one Windows computer for demonstration. It is not deployed anywhere.**
@@ -42,6 +44,8 @@ Copy-Item .env.example .env
 npm ci
 npm run migrate
 ```
+
+Optional, local development only: all local traffic comes from 127.0.0.1, so the per-IP sign-up limit (5 per hour, 20 per day) can block repeated invite accepts. Add `DEV_SIGNUP_LIMIT_MULTIPLIER=20` (integer 1 to 1000) to `.env` to multiply those per-IP limits. It is ignored when `NODE_ENV=production`; the global limit is unchanged.
 
 `auction_owner` owns the database objects and is used only by `npm run migrate`. `auction_app` is what the server runs as, and it cannot change or delete the audit tables. The passwords exist only in `.env`.
 

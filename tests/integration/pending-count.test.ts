@@ -62,7 +62,7 @@ describe.skipIf(!url)('pendingCount on the buyer list (CR-2)', () => {
       const inv = await post(buyerA, `/auctions/${id}/invites`);
       const token = (inv.body.url as string).split('/invite/')[1]!;
       const agent = request.agent(app);
-      const acc = await post(agent, `/invites/${token}/accept`, {
+      const acc = await post(agent, `/invites/${token}/accept`, { consent: true,
         email: `cr2.s${n}@example.com`, password,
         profile: { companyName: 'Acme Pvt Ltd', gstin: '27AAPFU0939F1ZV', contactName: 'Asha', contactPhone: '+919800000000' },
       });

@@ -57,7 +57,7 @@ describe.skipIf(!url)('auction setup, invites and verification (T05)', () => {
   };
   const accept = (token: string, email: string, pw = sellerPassword, prof = profile()) => {
     const agent = request.agent(app);
-    const res = post(agent, `/invites/${token}/accept`, { email, password: pw, profile: prof });
+    const res = post(agent, `/invites/${token}/accept`, { consent: true, email, password: pw, profile: prof });
     return { agent, res };
   };
   const audits = async (type: string, auctionId?: string) =>
@@ -134,6 +134,30 @@ describe.skipIf(!url)('auction setup, invites and verification (T05)', () => {
     expect(item).toMatchObject({ product: 'Copper', state: 'scheduled', invitedCount: 3, approvedCount: 0 });
   });
 
+  it('changes only the start of a draft; end follows duration; non-draft and past refused', async () => {
+    const id = await createAuction();
+    const patch = (agent: typeof buyerA, body: object) =>
+      agent.patch(`/api/auctions/${id}`).set('Origin', ORIGIN).send(body);
+    const startAt = future(48);
+    expect((await patch(buyerA, { startAt })).status).toBe(204);
+    const row = (await pool.query(
+      `SELECT start_at, end_at - start_at AS d, product FROM auctions WHERE id = $1`, [id],
+    )).rows[0];
+    expect(row.start_at.toISOString()).toBe(startAt);
+    expect(row.d.minutes).toBe(30);
+    expect(row.product).toBe('Steel rods');
+    const past = await patch(buyerA, { startAt: future(-1) });
+    expect(past.status).toBe(400);
+    expect(past.body).toEqual({ error: 'invalid_input', fields: { startAt: 'start_in_past' } });
+    expect((await patch(buyerA, { startAt, product: 'x' })).status).toBe(400);
+    expect((await patch(buyerB, { startAt })).status).toBe(403);
+    await newInvite(id);
+    await newInvite(id);
+    await newInvite(id);
+    expect((await post(buyerA, `/auctions/${id}/publish`)).status).toBe(204);
+    expect((await patch(buyerA, { startAt: future(72) })).status).toBe(409);
+  });
+
   it('invite tokens: hash only, single use, 72 h, generic errors (SEC-008)', async () => {
     const id = await createAuction();
     const res = await post(buyerA, `/auctions/${id}/invites`);
@@ -152,9 +176,13 @@ describe.skipIf(!url)('auction setup, invites and verification (T05)', () => {
     const info = await request(app).get(`/api/invites/${token}`);
     expect(info.status).toBe(200);
     // Unauthenticated: exact allow-list. No ceiling, reserve, step, sellers or emails (SEC-030).
-    expect(Object.keys(info.body).sort()).toEqual(['buyerName', 'expiresAt', 'product', 'qty', 'startAt', 'unit']);
+    expect(Object.keys(info.body).sort()).toEqual(['buyerName', 'buyerSelfRegistered', 'expiresAt', 'product', 'qty', 'startAt', 'unit']);
     expect(info.body).toMatchObject({ product: 'Steel rods', qty: 100, unit: 'kg' });
-    const text = JSON.stringify(info.body);
+    // Timestamps (startAt, expiresAt) can contain any digits, e.g. "...30.900Z": scan only the non-timestamp fields.
+    const { startAt, expiresAt, ...nonTime } = info.body as Record<string, unknown>;
+    expect(typeof startAt).toBe('string');
+    expect(typeof expiresAt).toBe('string');
+    const text = JSON.stringify(nonTime);
     for (const secret of ['1000.50', '100050', '900', '90000', 'ceiling', 'reserve', 'step', 'email', '@example.com', 'Delivered Pune']) {
       expect(text).not.toContain(secret);
     }
@@ -193,7 +221,7 @@ describe.skipIf(!url)('auction setup, invites and verification (T05)', () => {
     expect(logLines.join('')).not.toContain(token);
   });
 
-  it('existing seller must give their password; buyer emails are refused (SEC-009)', async () => {
+  it('existing seller must give their password; buyer emails are refused (SEC-009, SEC-086)', async () => {
     const id = await createAuction();
     const t1 = await newInvite(id);
     expect((await accept(t1, 'twice@example.com').res).status).toBe(200);
@@ -202,8 +230,12 @@ describe.skipIf(!url)('auction setup, invites and verification (T05)', () => {
     const wrong = await accept(t2, 'twice@example.com', 'not-the-password-1').res;
     expect(wrong.status).toBe(401);
     expect(wrong.body).toEqual({ error: 'invalid_credentials' });
+    // Buyer email: generic error on a wrong password, buyer-specific 403 only after the correct one (SEC-086c).
+    const buyerWrong = await accept(t2, 'buyer.b@example.com', 'not-the-password-1').res;
+    expect(buyerWrong.body).toEqual({ error: 'invalid_credentials' });
     const buyer = await accept(t2, 'buyer.b@example.com', password).res;
-    expect(buyer.body).toEqual({ error: 'invalid_credentials' });
+    expect(buyer.status).toBe(403);
+    expect(buyer.body).toEqual({ error: 'buyer_cannot_accept' });
     expect((await request(app).get(`/api/invites/${t2}`)).status).toBe(200); // still unused
     expect((await accept(t2, 'twice@example.com').res).status).toBe(200);
     // Same seller cannot join the same auction twice through another link.

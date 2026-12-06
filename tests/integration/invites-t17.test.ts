@@ -50,7 +50,7 @@ describe.skipIf(!url)('invite list, labels and revoke (T17)', () => {
     return { id: res.body.id as string, label: res.body.label as string | null, token: (res.body.url as string).split('/invite/')[1]! };
   };
   const accept = (token: string, email: string) =>
-    post(request.agent(app), `/invites/${token}/accept`, {
+    post(request.agent(app), `/invites/${token}/accept`, { consent: true,
       email, password: sellerPassword,
       profile: { companyName: 'Acme Pvt Ltd', gstin: '27AAPFU0939F1ZV', contactName: 'Asha', contactPhone: '+919800000000' },
     });
@@ -208,7 +208,7 @@ describe.skipIf(!url)('invite list, labels and revoke (T17)', () => {
 
     // A seller cannot see the list (role check).
     const seller = request.agent(app);
-    expect((await post(seller, `/invites/${link.token}/accept`, {
+    expect((await post(seller, `/invites/${link.token}/accept`, { consent: true,
       email: 'acl.seller@example.com', password: sellerPassword,
       profile: { companyName: 'Acme Pvt Ltd', gstin: '27AAPFU0939F1ZV', contactName: 'Asha', contactPhone: '+919800000000' },
     })).status).toBe(200);
@@ -224,8 +224,11 @@ describe.skipIf(!url)('invite list, labels and revoke (T17)', () => {
 
     await setBuyerDisplayName(pool, 'buyer.a@example.com', '  Acme Metals Pvt Ltd ');
     const named = await request(app).get(`/api/invites/${first.token}`);
-    expect(Object.keys(named.body).sort()).toEqual(['buyerName', 'expiresAt', 'product', 'qty', 'startAt', 'unit']);
+    expect(Object.keys(named.body).sort()).toEqual(['buyerName', 'buyerSelfRegistered', 'expiresAt', 'product', 'qty', 'startAt', 'unit']);
     expect(named.body.buyerName).toBe('Acme Metals Pvt Ltd');
+    expect(named.body.buyerSelfRegistered).toBe(false);
+    await pool.query("UPDATE users SET created_via = 'signup' WHERE email = 'buyer.a@example.com'");
+    expect((await request(app).get(`/api/invites/${first.token}`)).body.buyerSelfRegistered).toBe(true);
     expect(JSON.stringify(named.body)).not.toContain('@');
     expect(JSON.stringify(named.body)).not.toContain('buyer.a');
     expect(logLines.join('')).not.toContain('Acme Metals');

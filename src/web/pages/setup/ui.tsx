@@ -2,12 +2,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { z } from 'zod';
-import type { ErrorCode, Me, Role } from '../../../shared/types.ts';
-import { api, ApiRequestError } from '../../api.ts';
+import type { Me, Role } from '../../../shared/types.ts';
+import { api, ApiRequestError, errorCode } from '../../api.ts';
+import { Field } from '../../components/Field.tsx';
+import { Notice } from '../../components/Notice.tsx';
+import { Loading } from '../../components/States.tsx';
+import { useShellAccount } from '../../components/Shell.tsx';
 import { errorMessage, fieldErrors, serverFieldErrors, type FieldErrors } from './format.ts';
 
-export function errorCode(error: unknown): ErrorCode {
-  return error instanceof ApiRequestError ? error.body.error : 'internal_error';
+// Kept here so existing page imports keep working; the helper now lives in api.ts (shared with the app shell).
+export { errorCode, Field };
+
+/** Friendly text for any caught error, using the server message where it is exact (cap errors). */
+export function caughtMessage(error: unknown): string {
+  return errorMessage(errorCode(error), error instanceof ApiRequestError ? error.body.message : undefined);
 }
 
 /** Validates with the shared schema, then sends; collects field and form errors. */
@@ -29,7 +37,7 @@ export function useSubmit() {
       await send();
     } catch (e) {
       if (e instanceof ApiRequestError) setFields(serverFieldErrors(e.body));
-      setError(errorMessage(errorCode(e)));
+      setError(caughtMessage(e));
     } finally {
       setBusy(false);
     }
@@ -43,48 +51,10 @@ export function formValues(event: FormEvent<HTMLFormElement>): (name: string) =>
   return (name) => String(data.get(name) ?? '');
 }
 
-export function Field(props: {
-  label: string;
-  name: string;
-  errors: FieldErrors;
-  type?: string;
-  autoComplete?: string;
-  maxLength?: number;
-  inputMode?: 'decimal' | 'numeric';
-  multiline?: boolean;
-  optional?: boolean;
-  hint?: string;
-}) {
-  const { label, name, errors, multiline, optional, hint, ...input } = props;
-  const message = new Map(Object.entries(errors)).get(name);
-  const shared = {
-    id: name,
-    name,
-    required: !optional,
-    'aria-invalid': message ? true : undefined,
-    'aria-describedby': [hint ? `${name}-hint` : '', message ? `${name}-error` : ''].filter(Boolean).join(' ') || undefined,
-  };
-  return (
-    <div className="field">
-      <label htmlFor={name}>{label}</label>
-      {hint && (
-        <span id={`${name}-hint`} className="hint">
-          {hint}
-        </span>
-      )}
-      {multiline ? <textarea {...shared} maxLength={input.maxLength} /> : <input {...shared} {...input} />}
-      {message && (
-        <span id={`${name}-error`} className="error">
-          {message}
-        </span>
-      )}
-    </div>
-  );
-}
-
 export function FormError({ message }: { message: string }) {
   return message ? (
-    <p role="alert" className="error">
+    <p role="alert" className="error form-error">
+      <span className="visually-hidden">Error: </span>
       {message}
     </p>
   ) : null;
@@ -117,39 +87,25 @@ export function useLoad<T>(path: string) {
   return { data, error, reload };
 }
 
-/** Header and role check for signed-in pages. The server remains the authority (SEC-010). */
+/**
+ * Role check for signed-in pages; the app shell header shows the account, nav and Log out.
+ * The server remains the authority (SEC-010).
+ */
 export function SignedIn({ role, children }: { role: Role; children: ReactNode }) {
-  const navigate = useNavigate();
   const me = useLoad<Me>('/me');
-  const [logoutError, setLogoutError] = useState('');
+  useShellAccount(me.data ? { email: me.data.email, role: me.data.role } : null);
 
-  async function logout() {
-    try {
-      await api('POST', '/logout');
-      await navigate('/login', { replace: true });
-    } catch (e) {
-      setLogoutError(errorMessage(errorCode(e)));
-    }
+  if (!me.data) {
+    return <main id="main">{me.error ? <FormError message={me.error} /> : <Loading />}</main>;
   }
-
-  if (!me.data) return me.error ? <FormError message={me.error} /> : <p>Loading...</p>;
   if (me.data.role !== role) {
     return (
-      <p>
-        This page is not for your account. <Link to="/">Go to your home page</Link>
-      </p>
+      <main id="main">
+        <Notice tone="warning" role="alert">
+          This page is not for your account. <Link to="/">Go to your home page</Link>
+        </Notice>
+      </main>
     );
   }
-  return (
-    <main id="main">
-      <header>
-        <span>Signed in as {me.data.email}</span>{' '}
-        <button type="button" onClick={() => void logout()}>
-          Log out
-        </button>
-        <FormError message={logoutError} />
-      </header>
-      {children}
-    </main>
-  );
+  return <main id="main">{children}</main>;
 }

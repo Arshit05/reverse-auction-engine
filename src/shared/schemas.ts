@@ -24,6 +24,18 @@ export const inviteTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(PASSWORD_MAX) });
 
+/** Version of the T&C and data-protection notice shown at sign-up; stored in the audit event (SEC-080). */
+export const SIGNUP_NOTICE_VERSION = '1';
+
+// Strict, so display_name, is_admin, created_via and any other key are rejected (SEC-080, SEC-084).
+// The password policy (SEC-081) runs in the route so each reason is a field error.
+export const signupSchema = z.strictObject({
+  email,
+  password: z.string(),
+  role: z.enum(['buyer', 'seller']),
+  acceptNotice: z.literal(true),
+});
+
 export const profileSchema = z.strictObject({
   companyName: text(200),
   gstin: z.string().trim().toUpperCase().regex(GSTIN_PATTERN, 'invalid_gstin'),
@@ -36,6 +48,13 @@ export const acceptInviteSchema = z.strictObject({
   email,
   password: z.string().min(PASSWORD_MIN).max(PASSWORD_MAX),
   profile: profileSchema,
+  consent: z.literal(true, 'consent_required'), // explicit, unticked by default (SEC-088)
+});
+
+// T24: a signed-in seller claims an invite link (SEC-086b). Same profile and consent rule as accept.
+export const claimInviteSchema = z.strictObject({
+  profile: profileSchema,
+  consent: z.literal(true, 'consent_required'),
 });
 
 export const auctionInputSchema = z
@@ -54,6 +73,9 @@ export const auctionInputSchema = z
     path: ['reserve'],
     message: 'reserve_above_ceiling',
   });
+
+/** PATCH body that moves only the start of a draft; the end follows from the stored duration. */
+export const startTimeSchema = z.strictObject({ startAt: z.iso.datetime({ offset: true }) });
 
 export const emptyBodySchema = z.strictObject({});
 // T17: optional buyer-chosen label; `replaces` revokes that unused link in the same transaction.
@@ -81,9 +103,11 @@ export const placeBidSchema = z.strictObject({
   confirmedUnusual: z.boolean(),
 });
 
+export type SignupInput = z.input<typeof signupSchema>;
 export type LoginInput = z.input<typeof loginSchema>;
 export type ProfileInput = z.input<typeof profileSchema>;
 export type AcceptInviteInput = z.input<typeof acceptInviteSchema>;
+export type ClaimInviteInput = z.input<typeof claimInviteSchema>;
 export type AuctionInput = z.input<typeof auctionInputSchema>;
 export type AuctionData = z.output<typeof auctionInputSchema>;
 export type CreateInviteInput = z.input<typeof createInviteSchema>;

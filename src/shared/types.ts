@@ -16,11 +16,14 @@ export type AwardKind = 'auto' | 'override';
 
 export type ErrorCode =
   | 'invalid_input' | 'unauthenticated' | 'forbidden' | 'not_found' | 'conflict'
-  | 'invalid_credentials' | 'invalid_invite' | 'rate_limited' | 'payload_too_large'
+  | 'invalid_credentials' | 'email_taken' | 'already_signed_in' | 'buyer_cannot_accept' | 'invalid_invite' | 'rate_limited' | 'payload_too_large'
+  | 'invite_cap' | 'draft_cap'
   | 'service_unavailable' | 'internal_error';
 export interface ApiError {
   error: ErrorCode;
   fields?: Record<string, string>;
+  /** Human-readable text, sent only for the abuse caps (SEC-089). */
+  message?: string;
 }
 
 // ---------- Bid path ----------
@@ -37,7 +40,9 @@ export type BidOutcome =
 
 // ---------- HTTP responses ----------
 export interface Me { id: Id; email: string; role: Role }
-export interface InviteInfo { buyerName: string; product: string; qty: number; unit: string; startAt: IsoTime; expiresAt: IsoTime }
+export interface InviteInfo { buyerName: string; product: string; qty: number; unit: string; startAt: IsoTime; expiresAt: IsoTime; buyerSelfRegistered: boolean }
+/** T24: the seller's own most recent company details, for pre-filling a new invite (SEC-086d). */
+export interface LatestProfile { profile: { companyName: string; gstin: string; contactName: string; contactPhone: string } | null }
 export interface InviteLink { id: Id; label: string | null; url: string; expiresAt: IsoTime } // url returned once (SEC-008)
 // T17: the buyer's invite list. Never holds a link or token: only the hash is stored.
 export type InviteStatus = 'unused' | 'registered' | 'expired' | 'revoked';

@@ -1,5 +1,5 @@
 // Minimal same-origin JSON helper (T09 extends). State-changing calls send JSON (SEC-015).
-import type { ApiError } from '../shared/types.ts';
+import type { ApiError, ErrorCode } from '../shared/types.ts';
 
 export class ApiRequestError extends Error {
   readonly status: number;
@@ -9,6 +9,11 @@ export class ApiRequestError extends Error {
     this.status = status;
     this.body = body;
   }
+}
+
+/** The server's error code, or a generic one for anything unexpected (never raw details). */
+export function errorCode(error: unknown): ErrorCode {
+  return error instanceof ApiRequestError ? error.body.error : 'internal_error';
 }
 
 export async function api<T>(

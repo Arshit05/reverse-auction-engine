@@ -8,13 +8,14 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "tsc -p tsconfig.build.json && vite build",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs && vite build",
     "start": "node dist/server/index.js",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json",
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
+    "demo:cycle": "node --env-file-if-exists=.env scripts/demo-cycle.ts",
     "demo:seed": "node --env-file-if-exists=.env scripts/demo-seed.ts",
     "seed:buyer": "node --env-file-if-exists=.env scripts/seed-buyer.ts",
     "reset-password": "node --env-file-if-exists=.env scripts/reset-password.ts"

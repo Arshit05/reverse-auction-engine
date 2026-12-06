@@ -1,13 +1,24 @@
 // Buyer list, invite links, publish and create form (FR-02, FR-04, FR-05, FR-18m).
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { formatINR, parsePaise } from '../../../shared/money.ts';
-import { auctionInputSchema } from '../../../shared/schemas.ts';
+import { auctionInputSchema, startTimeSchema } from '../../../shared/schemas.ts';
 import type { AuctionList, BuyerAuctionItem } from '../../../shared/types.ts';
-import { api } from '../../api.ts';
-import { auctionPath, errorMessage, formatIST, istInputToIso, stateLabel } from './format.ts';
+import { api, ApiRequestError } from '../../api.ts';
+import { AuctionCard } from '../../components/AuctionCard.tsx';
+import { Badge, stateTone } from '../../components/Badge.tsx';
+import { Button, ButtonLink } from '../../components/Button.tsx';
+import { Card } from '../../components/Card.tsx';
+import { EmptyState } from '../../components/EmptyState.tsx';
+import { Notice } from '../../components/Notice.tsx';
+import { PageHeader } from '../../components/PageHeader.tsx';
+import { Loading } from '../../components/States.tsx';
+import {
+  auctionPath, formatIST, istInputToIso, publishErrorMessage, serverFieldErrors, startTimeRequest, stateLabel,
+  type FieldErrors,
+} from './format.ts';
 import { InvitePanel } from './invites.tsx';
-import { errorCode, Field, FormError, formValues, SignedIn, useLoad, useSubmit } from './ui.tsx';
+import { caughtMessage, Field, FormError, formValues, SignedIn, useLoad, useSubmit } from './ui.tsx';
 
 export function BuyerHome() {
   return (
@@ -19,17 +30,30 @@ export function BuyerHome() {
 
 function BuyerList() {
   const { data, error, reload } = useLoad<AuctionList>('/auctions');
+  const auctions = data?.view === 'buyer' ? data.auctions : null;
   return (
     <>
-      <h1>My auctions</h1>
-      <p>
-        <Link to="/buyer/auctions/new">Create auction</Link>
-      </p>
+      <PageHeader
+        title="My auctions"
+        description="Create an auction, invite suppliers and follow each one here."
+        actions={<ButtonLink to="/buyer/auctions/new">Create auction</ButtonLink>}
+      />
       <FormError message={error} />
-      {!data && !error && <p>Loading...</p>}
-      {data?.view === 'buyer' && data.auctions.length === 0 && <p>No auctions yet.</p>}
-      {data?.view === 'buyer' &&
-        data.auctions.map((auction) => <BuyerAuction key={auction.id} auction={auction} reload={reload} />)}
+      {!data && !error && <Loading />}
+      {auctions?.length === 0 && (
+        <EmptyState
+          title="Run your first auction"
+          action={<ButtonLink to="/buyer/auctions/new">Create your first auction</ButtonLink>}
+        >
+          <p>No auctions yet. It takes three steps:</p>
+          <ol className="steps">
+            <li>Describe the product, quantity and price rules.</li>
+            <li>Invite your suppliers with a private link each.</li>
+            <li>Publish, then watch the bids come in.</li>
+          </ol>
+        </EmptyState>
+      )}
+      {auctions?.map((auction) => <BuyerAuction key={auction.id} auction={auction} reload={reload} />)}
     </>
   );
 }
@@ -38,6 +62,9 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [startErrors, setStartErrors] = useState<FieldErrors>({});
+  const startName = `startAt-${auction.id}`;
   const base = `/auctions/${encodeURIComponent(auction.id)}`;
   const path = auctionPath('buyer', auction.id, auction.state);
   const open = ['draft', 'scheduled', 'live'].includes(auction.state);
@@ -50,7 +77,31 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
       setConfirming(false);
       await reload();
     } catch (e) {
-      setError(errorMessage(errorCode(e)));
+      // Field errors (for example start_in_past) have no input on this card, so show their text here.
+      setError((e instanceof ApiRequestError && publishErrorMessage(e.body)) || caughtMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveStart(event: FormEvent<HTMLFormElement>) {
+    const value = formValues(event);
+    const request = startTimeRequest(value(startName), startTimeSchema, startName);
+    if ('errors' in request) return void setStartErrors(request.errors);
+    setStartErrors({});
+    setBusy(true);
+    setError('');
+    try {
+      await api('PATCH', base, request.body);
+      setChanging(false);
+      await reload();
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.body.fields) {
+        const errors = serverFieldErrors(e.body);
+        setStartErrors({ [startName]: errors.startAt ?? caughtMessage(e) });
+      } else {
+        setError(caughtMessage(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -61,48 +112,113 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
       await api('POST', `${base}/publish`);
     });
 
-  return (
-    <section>
-      <h2>{path ? <Link to={path}>{auction.product}</Link> : auction.product}</h2>
-      <p>
-        <span className="badge">{stateLabel(auction.state)}</span> | {auction.qty} {auction.unit} | {formatIST(auction.startAt)} to{' '}
-        {formatIST(auction.endAt)}
-        <br />
-        Invited (joined, or link not yet used): {auction.invitedCount} | Approved: {auction.approvedCount}
-        {auction.state !== 'draft' && auction.pendingCount > 0 && <> | {auction.pendingCount} waiting for approval</>}
-        {auction.state === 'draft' && <> | You can approve suppliers after publishing.</>}
-      </p>
-      {open && auction.approvedCount < 3 && <p>Warning: fewer than 3 approved sellers.</p>}
-      {path && <Link to={path}>Manage suppliers</Link>}{' '}
-      {auction.state === 'draft' && (
-        <>
-          <button
-            type="button"
-            disabled={busy || auction.invitedCount < 3}
-            onClick={() => (auction.approvedCount < 3 ? setConfirming(true) : void publish())}
-          >
-            Publish
-          </button>
-          {auction.invitedCount < 3 && <span> Invite at least 3 sellers to publish.</span>}
-          {auction.invitedCount >= 3 && auction.approvedCount < 3 && (
+  const badges = (
+    <>
+      {auction.state !== 'draft' && auction.pendingCount > 0 && (
+        <Badge tone="warning">{auction.pendingCount} waiting for approval</Badge>
+      )}
+      <Badge tone={stateTone(auction.state)}>{stateLabel(auction.state)}</Badge>
+    </>
+  );
+  const lowApproved = open && auction.approvedCount < 3;
+  const explain = auction.state === 'draft' && auction.invitedCount >= 3 && auction.approvedCount < 3;
+  const notices = (
+    <>
+      {auction.state === 'draft' && <p className="hint">You can approve suppliers after publishing.</p>}
+      {lowApproved && (
+        <Notice tone="warning">
+          <p>Warning: fewer than 3 approved sellers.</p>
+          {explain && (
             <p>
               Publishing needs 3 invited sellers, but only {auction.approvedCount} approved so far. Only approved
               sellers can bid; sellers not approved by the start time cannot take part.
             </p>
           )}
-          {confirming && (
-            <p role="alertdialog" aria-label="Confirm publish">
-              Only {auction.approvedCount} of your invited sellers are approved. Publish anyway?{' '}
-              <button type="button" disabled={busy} onClick={() => void publish()}>
-                Publish anyway
-              </button>{' '}
-              <button type="button" disabled={busy} onClick={() => setConfirming(false)}>
-                Cancel
-              </button>
-            </p>
-          )}
-        </>
+        </Notice>
       )}
+      {auction.state === 'draft' && auction.invitedCount < 3 && (
+        <p className="hint">Invite at least 3 sellers to publish.</p>
+      )}
+      {changing && (
+        <Notice tone="info" role="note" aria-label="Change start time">
+          <form noValidate onSubmit={(event) => void saveStart(event)}>
+            <Field
+              label="New start time (IST)"
+              name={startName}
+              type="datetime-local"
+              hint="Indian time. Must be in the future. The end time moves with it; the duration stays the same."
+              errors={startErrors}
+            />
+            <div className="actions">
+              <Button disabled={busy}>Save</Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setChanging(false);
+                  setStartErrors({});
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Notice>
+      )}
+      {confirming && (
+        <Notice tone="warning" role="alertdialog" aria-label="Confirm publish">
+          <p>Only {auction.approvedCount} of your invited sellers are approved. Publish anyway?</p>
+          <div className="actions">
+            <Button type="button" disabled={busy} onClick={() => void publish()}>
+              Publish anyway
+            </Button>
+            <Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </div>
+        </Notice>
+      )}
+    </>
+  );
+  const actions = (
+    <>
+      {auction.state === 'draft' && (
+        <Button
+          type="button"
+          disabled={busy || auction.invitedCount < 3}
+          onClick={() => (auction.approvedCount < 3 ? setConfirming(true) : void publish())}
+        >
+          Publish
+        </Button>
+      )}
+      {auction.state === 'draft' && !changing && (
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => setChanging(true)}>
+          Change start time
+        </Button>
+      )}
+      {path && (
+        <ButtonLink to={path} variant="secondary">
+          Manage suppliers
+        </ButtonLink>
+      )}
+    </>
+  );
+
+  return (
+    <AuctionCard
+      title={path ? <Link to={path}>{auction.product}</Link> : auction.product}
+      badges={badges}
+      facts={[
+        { label: 'Quantity', value: `${auction.qty} ${auction.unit}` },
+        { label: 'Starts', value: formatIST(auction.startAt) },
+        { label: 'Ends', value: formatIST(auction.endAt) },
+        { label: 'Invited', value: auction.invitedCount, note: 'joined, or link not yet used' },
+        { label: 'Approved', value: auction.approvedCount },
+      ]}
+      notices={notices}
+      actions={actions}
+    >
       <InvitePanel
         auctionId={auction.id}
         open={open}
@@ -111,14 +227,14 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
         onChange={reload}
       />
       <FormError message={error} />
-    </section>
+    </AuctionCard>
   );
 }
 
 /** Echoes a typed rupee amount in Indian grouping (NFR-10). */
 function Amount({ value }: { value: string }) {
   const paise = parsePaise(value.trim());
-  return paise === null ? null : <p>{formatINR(paise)}</p>;
+  return paise === null ? null : <p className="amount-echo">{formatINR(paise)}</p>;
 }
 
 export function CreateAuction() {
@@ -128,11 +244,16 @@ export function CreateAuction() {
 
   return (
     <SignedIn role="buyer">
-      <h1>Create auction</h1>
-      <p>
-        <Link to="/buyer">Back to my auctions</Link>
-      </p>
-      <p>Prices are per unit, delivered, excluding tax, in rupees.</p>
+      <PageHeader
+        title="Create auction"
+        description="Prices are per unit, delivered, excluding tax, in rupees."
+        actions={
+          <ButtonLink to="/buyer" variant="secondary">
+            Back to my auctions
+          </ButtonLink>
+        }
+      />
+      <Card className="form-card">
       <form
         noValidate
         onChange={(event) => {
@@ -206,9 +327,12 @@ export function CreateAuction() {
           errors={form.fields}
         />
         <FormError message={form.error} />
-        <button disabled={form.busy}>Save draft</button>
+        <div className="actions">
+          <Button disabled={form.busy}>Save draft</Button>
+        </div>
+        <p className="hint">After saving, create invite links from the auction list, then publish.</p>
       </form>
-      <p>After saving, create invite links from the auction list, then publish.</p>
+      </Card>
     </SignedIn>
   );
 }

@@ -4,10 +4,12 @@ import { Link, useParams } from 'react-router';
 import { formatINR, paiseToDecimal, parsePaise } from '../../../shared/money.ts';
 import type { SellerSnapshot, TermsDocument } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
+import { Button } from '../../components/Button.tsx';
+import { Notice } from '../../components/Notice.tsx';
 import { errorMessage } from '../setup/format.ts';
 import { errorCode, FormError, SignedIn } from '../setup/ui.tsx';
 import { createBidder, type BidResult } from './bidding.ts';
-import { ConnectionBanner, Ended, money, Summary } from './common.tsx';
+import { AuctionFacts, ConnectionBanner, Ended, money, Stat, Summary } from './common.tsx';
 import { isOpen, rejectMessage, timeIST } from './format.ts';
 import { RulesAndTerms, useTerms } from './terms.tsx';
 import { useRoom } from './useRoom.ts';
@@ -16,7 +18,7 @@ export function SellerRoom() {
   const { auctionId = '' } = useParams();
   return (
     <SignedIn role="seller">
-      <p>
+      <p className="back-link">
         <Link to="/seller">Back to my invitations</Link>
       </p>
       <Room key={auctionId} auctionId={auctionId} />
@@ -35,19 +37,22 @@ function Room({ auctionId }: { auctionId: string }) {
       {snapshot?.view === 'seller_restricted' && (
         <>
           {snapshot.approvalStatus === 'pending' ? (
-            <p role="status" className="notice">
-              Awaiting approval. You can bid, and see live prices, once the buyer approves your company details.
-            </p>
+            <Notice tone="warning" role="status">
+              <p>Awaiting approval. You can bid, and see live prices, once the buyer approves your company details.</p>
+            </Notice>
           ) : (
-            <p role="alert" className="notice">
-              The buyer rejected your details. Reason: {snapshot.rejectReason}{' '}
-              <Link to={`/seller/profile/${encodeURIComponent(snapshot.buyerId)}`}>Correct and resubmit</Link>
-            </p>
+            <Notice tone="danger" role="alert">
+              <p>
+                The buyer rejected your details. Reason: {snapshot.rejectReason}{' '}
+                <Link to={`/seller/profile/${encodeURIComponent(snapshot.buyerId)}`}>Correct and resubmit</Link>
+              </p>
+            </Notice>
           )}
-          <details>
+          <details className="live-details">
             <summary>Read the rules and terms</summary>
             <RestrictedTerms auctionId={snapshot.id} />
           </details>
+          <AuctionFacts snapshot={snapshot} />
         </>
       )}
       {snapshot?.view === 'seller' && (
@@ -64,71 +69,90 @@ function Approved({ snapshot, live, sendBid, refresh }: {
 }) {
   const open = isOpen(snapshot.state);
   const terms = useTerms(snapshot.id);
+  const needsRules = open && !snapshot.rulesAccepted;
   return (
     <>
-      {open && (
-        <section>
-          <h2>Prices</h2>
-          {snapshot.l1Paise === null && <p>No bids yet.</p>}
-          <dl>
-            <dt>Lowest price (L1)</dt>
-            <dd>{money(snapshot.l1Paise)}</dd>
-            <dt>Your best bid</dt>
-            <dd>{money(snapshot.ownBestPaise)}</dd>
-            <dt>Your rank</dt>
-            <dd className="rank">{snapshot.ownRank ?? 'Not ranked'}</dd>
-            <dt>Gap to L1</dt>
-            <dd>{money(snapshot.gapPaise)}</dd>
-            <dt>Ceiling / minimum step</dt>
-            <dd>
-              {formatINR(snapshot.ceilingPaise)} / {formatINR(snapshot.stepPaise)}
-            </dd>
-          </dl>
-          {snapshot.ownRank !== null && snapshot.ownRank > 1 && (
-            <p role="status">You have been outbid. Your rank is {snapshot.ownRank}.</p>
-          )}
-        </section>
-      )}
-      {!open && snapshot.state !== 'draft' && (
-        <section>
-          <h2>Your final bid</h2>
-          {snapshot.ownBestPaise === null ? (
-            <p>You placed no bid.</p>
-          ) : (
-            <p>
-              Your best bid: {money(snapshot.ownBestPaise)}.
-              {snapshot.state !== 'closed_no_winner' && snapshot.state !== 'cancelled' &&
-                ` Your final rank: ${snapshot.ownRank ?? 'Not ranked'}.`}
-            </p>
-          )}
-        </section>
-      )}
-      {open && !snapshot.rulesAccepted && <AcceptRules snapshot={snapshot} terms={terms} live={live} refresh={refresh} />}
-      {/* Stays mounted after the close so the last bid's outcome remains visible. */}
-      {snapshot.rulesAccepted && <BidPanel snapshot={snapshot} live={live} sendBid={sendBid} />}
-      {open && (
-        <section>
-          <h2>Recent bids</h2>
-          {snapshot.feed.length === 0 ? (
-            <p>No bids yet.</p>
-          ) : (
-            <ul>
-              {snapshot.feed.map((entry, i) => (
-                <li key={`${entry.at}-${i}`}>
-                  {formatINR(entry.amountPaise)} at {timeIST(entry.at)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+      <div className={needsRules ? 'live-layout live-layout--accept' : 'live-layout'}>
+        {/* The bid form comes first in the page order, so it is first on a phone; wide screens put it beside the prices. */}
+        {needsRules && <AcceptRules snapshot={snapshot} terms={terms} live={live} refresh={refresh} />}
+        {/* Stays mounted after the close so the last bid's outcome remains visible. */}
+        {snapshot.rulesAccepted && <BidPanel snapshot={snapshot} live={live} sendBid={sendBid} />}
+        {open && <Prices snapshot={snapshot} />}
+        {!open && snapshot.state !== 'draft' && (
+          <section className="live-stats">
+            <h2>Your final bid</h2>
+            {snapshot.ownBestPaise === null ? (
+              <p>You placed no bid.</p>
+            ) : (
+              <p className="final-bid">
+                Your best bid: {money(snapshot.ownBestPaise)}.
+                {snapshot.state !== 'closed_no_winner' && snapshot.state !== 'cancelled' &&
+                  ` Your final rank: ${snapshot.ownRank ?? 'Not ranked'}.`}
+              </p>
+            )}
+          </section>
+        )}
+        {open && (
+          <section className="live-feed">
+            <h2>Recent bids</h2>
+            {snapshot.feed.length === 0 ? (
+              <p>No bids yet.</p>
+            ) : (
+              <ul className="feed-list">
+                {snapshot.feed.map((entry, i) => (
+                  <li key={`${entry.at}-${i}`}>
+                    {formatINR(entry.amountPaise)} at {timeIST(entry.at)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </div>
       {snapshot.rulesAccepted && (
-        <details>
+        <details className="live-details">
           <summary>Rules and terms you accepted</summary>
           <TermsText terms={terms} />
         </details>
       )}
+      <AuctionFacts snapshot={snapshot} />
     </>
+  );
+}
+
+/** L1 and own rank are the largest figures on the page. Seller data only: no other identities, ranks or reserve. */
+function Prices({ snapshot }: { snapshot: SellerSnapshot }) {
+  const rank = snapshot.ownRank;
+  const none = snapshot.l1Paise === null;
+  const rankClass = rank === null ? '' : rank === 1 ? ' live-stat--lead' : ' live-stat--behind';
+  return (
+    <section className="live-stats">
+      <h2>Prices</h2>
+      {none && <p>No bids yet.</p>}
+      <dl className="live-stats__grid">
+        <Stat label="Lowest price (L1)" className={none ? 'live-stat--hero live-stat--empty' : 'live-stat--hero'}>
+          {money(snapshot.l1Paise)}
+        </Stat>
+        <Stat
+          label="Your rank"
+          valueClass="rank"
+          className={`live-stat--rank${rankClass}${rank === null ? ' live-stat--empty' : ''}`}
+          tag={rank === 1 ? 'You hold the lowest price' : undefined}
+        >
+          {rank ?? 'Not ranked'}
+        </Stat>
+        <Stat label="Your best bid">{money(snapshot.ownBestPaise)}</Stat>
+        <Stat label="Gap to L1">{money(snapshot.gapPaise)}</Stat>
+        <Stat label="Ceiling / minimum step" className="live-stat--wide">
+          {formatINR(snapshot.ceilingPaise)} / {formatINR(snapshot.stepPaise)}
+        </Stat>
+      </dl>
+      {rank !== null && rank > 1 && (
+        <Notice tone="warning" role="status">
+          <p>You have been outbid. Your rank is {rank}.</p>
+        </Notice>
+      )}
+    </section>
   );
 }
 
@@ -142,9 +166,9 @@ function TermsText({ terms }: { terms: Terms }) {
   if (terms === null) return <p role="status">Loading the rules and terms.</p>;
   if (terms === 'error') {
     return (
-      <p role="alert" className="error">
-        The terms for this auction cannot be shown. Reload the page; do not bid until you have read them.
-      </p>
+      <Notice tone="danger" role="alert">
+        <p>The terms for this auction cannot be shown. Reload the page; do not bid until you have read them.</p>
+      </Notice>
     );
   }
   return <RulesAndTerms doc={terms} />;
@@ -174,7 +198,7 @@ function AcceptRules({ snapshot, terms, live, refresh }: {
   }
 
   return (
-    <section>
+    <section className="live-accept">
       <h2>Before your first bid</h2>
       {!doc ? (
         <TermsText terms={terms} />
@@ -187,12 +211,12 @@ function AcceptRules({ snapshot, terms, live, refresh }: {
         >
           <RulesAndTerms doc={doc} />
           <p>
-            <label>
+            <label className="check-row">
               <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> I have read and
               accept the rules and terms ({doc.version})
             </label>
           </p>
-          <button disabled={!agreed || !live || busy}>Accept</button>
+          <Button disabled={!agreed || !live || busy}>Accept</Button>
           <FormError message={error} />
         </form>
       )}
@@ -233,12 +257,15 @@ function BidPanel({ snapshot, live, sendBid }: { snapshot: SellerSnapshot; live:
     }
   }
 
+  // After the close the panel only keeps the last bid's outcome on screen; with none, there is nothing to show.
+  if (!isOpen(snapshot.state) && sending === null && result === null) return null;
+
   return (
-    <section>
+    <section className="live-bid">
       <h2>Your bid</h2>
       {isOpen(snapshot.state) && (
         <>
-          {snapshot.state === 'scheduled' && <p>Bidding opens when the auction starts.</p>}
+          {snapshot.state === 'scheduled' && <p className="hint">Bidding opens when the auction starts.</p>}
           <form
             noValidate
             onSubmit={(event) => {
@@ -257,59 +284,74 @@ function BidPanel({ snapshot, live, sendBid }: { snapshot: SellerSnapshot; live:
                 id="bid-amount"
                 inputMode="decimal"
                 autoComplete="off"
+                className="bid-input"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
               />
               {typed !== null && (
-                <span>
+                <span className="hint">
                   {formatINR(typed)} per {snapshot.unit}; order total {formatINR(BigInt(typed) * BigInt(snapshot.qty))}
                 </span>
               )}
             </div>
             <FormError message={invalid} />
-            <button disabled={locked}>Place bid</button>{' '}
-            {next !== null && (
-              <button type="button" disabled={locked} onClick={() => void submit(next, false)}>
-                Bid next valid price {formatINR(next)}
-              </button>
-            )}
+            <div className="actions">
+              <Button disabled={locked}>Place bid</Button>
+              {next !== null && (
+                <Button type="button" variant="secondary" disabled={locked} onClick={() => void submit(next, false)}>
+                  Bid next valid price {formatINR(next)}
+                </Button>
+              )}
+            </div>
           </form>
-          {next === null && <p>No lower valid bid is possible for you.</p>}
+          {next === null && <p className="hint">No lower valid bid is possible for you.</p>}
         </>
       )}
-      {sending !== null && <p role="status">Sending bid of {formatINR(sending)}... not yet accepted.</p>}
+      {sending !== null && (
+        <p role="status" className="bid-note">
+          Sending bid of {formatINR(sending)}... not yet accepted.
+        </p>
+      )}
       {result?.kind === 'confirm' && (
-        <div role="alertdialog" aria-labelledby="confirm-text" className="notice">
+        <div role="alertdialog" aria-labelledby="confirm-text" className="notice notice--warning bid-confirm">
           <p id="confirm-text">
             {formatINR(result.amountPaise)} is more than 10% below the lowest price. Order total{' '}
             {formatINR(BigInt(result.amountPaise) * BigInt(snapshot.qty))}. Bids cannot be withdrawn. It has NOT been
             placed. Place it?
           </p>
           {/* Focus starts on the safe choice, so a repeated Enter key cannot confirm. */}
-          <button type="button" autoFocus onClick={() => setResult(null)}>
-            Do not bid
-          </button>{' '}
-          <button type="button" disabled={!canBid} onClick={() => void submit(result.amountPaise, true)}>
-            Confirm bid of {formatINR(result.amountPaise)}
-          </button>
+          <div className="actions">
+            <Button type="button" autoFocus onClick={() => setResult(null)}>
+              Do not bid
+            </Button>
+            <Button type="button" variant="secondary" disabled={!canBid} onClick={() => void submit(result.amountPaise, true)}>
+              Confirm bid of {formatINR(result.amountPaise)}
+            </Button>
+          </div>
         </div>
       )}
       {result?.kind === 'accepted' && (
-        <p role="status">
-          &#10003; Bid accepted: {formatINR(result.amountPaise)} at {timeIST(result.serverTime)}
-        </p>
+        <Notice tone="info" role="status" className="notice--success">
+          <p>
+            &#10003; Bid accepted: {formatINR(result.amountPaise)} at {timeIST(result.serverTime)}
+          </p>
+        </Notice>
       )}
       {result?.kind === 'rejected' && (
-        <p role="alert" className="error">
-          Bid of {formatINR(result.amountPaise)} rejected. {rejectMessage(result.reason)}
-          {result.nextValidPaise !== null && ` Next valid price: ${formatINR(result.nextValidPaise)}.`}
-        </p>
+        <Notice tone="danger" role="alert">
+          <p>
+            Bid of {formatINR(result.amountPaise)} rejected. {rejectMessage(result.reason)}
+            {result.nextValidPaise !== null && ` Next valid price: ${formatINR(result.nextValidPaise)}.`}
+          </p>
+        </Notice>
       )}
       {result?.kind === 'unknown' && (
-        <p role="alert" className="error">
-          No reply for your bid of {formatINR(result.amountPaise)}, so it is not known whether it was recorded. When
-          connected, check &quot;Your best bid&quot;. Sending the same amount again will not place it twice.
-        </p>
+        <Notice tone="danger" role="alert">
+          <p>
+            No reply for your bid of {formatINR(result.amountPaise)}, so it is not known whether it was recorded. When
+            connected, check &quot;Your best bid&quot;. Sending the same amount again will not place it twice.
+          </p>
+        </Notice>
       )}
     </section>
   );

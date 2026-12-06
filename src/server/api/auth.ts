@@ -5,7 +5,6 @@ import { loginSchema } from '../../shared/schemas.ts';
 import type { ApiError, Id, Me, Role } from '../../shared/types.ts';
 import { writeAudit } from '../audit.ts';
 import { requireAuth } from '../auth/guards.ts';
-import { loginRateLimits } from '../auth/limits.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import {
   currentUser, destroySession, regenerateSession, saveSession,
@@ -22,7 +21,7 @@ export function authRouter(ctx: AppContext): Router {
   let dummyHash: Promise<string> | undefined;
   const dummy = () => (dummyHash ??= hashPassword(randomBytes(24).toString('base64url')));
 
-  router.post('/login', ...loginRateLimits(), async (req, res) => {
+  router.post('/login', ...ctx.limits.login, async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return void res.status(400).json({ error: 'invalid_input' } satisfies ApiError);
     const { email, password } = parsed.data;

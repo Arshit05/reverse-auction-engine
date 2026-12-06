@@ -1,9 +1,12 @@
 // Home redirect and login (FR-01).
 import { useEffect } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { loginSchema } from '../../../shared/schemas.ts';
 import type { Me } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
+import { Button } from '../../components/Button.tsx';
+import { EntryLayout } from '../../components/Shell.tsx';
+import { Loading } from '../../components/States.tsx';
 import { Field, FormError, formValues, useLoad, useSubmit } from './ui.tsx';
 
 export function Home() {
@@ -12,15 +15,16 @@ export function Home() {
   useEffect(() => {
     if (data) void navigate(`/${data.role}`, { replace: true });
   }, [data, navigate]);
-  return error ? <FormError message={error} /> : <p>Loading...</p>;
+  return <main id="main">{error ? <FormError message={error} /> : <Loading />}</main>;
 }
 
 export function Login() {
   const navigate = useNavigate();
   const form = useSubmit();
   return (
-    <main id="main">
+    <EntryLayout>
       <h1>Log in</h1>
+      <p className="lede">Welcome back. Log in to see your auctions and invitations.</p>
       <form
         noValidate
         onSubmit={(event) => {
@@ -35,8 +39,11 @@ export function Login() {
         <Field label="Email" name="email" type="email" autoComplete="username" errors={form.fields} />
         <Field label="Password" name="password" type="password" autoComplete="current-password" errors={form.fields} />
         <FormError message={form.error} />
-        <button disabled={form.busy}>Log in</button>
+        <Button disabled={form.busy}>Log in</Button>
       </form>
-    </main>
+      <p className="entry__switch">
+        New here? <Link to="/signup">Create an account</Link>
+      </p>
+    </EntryLayout>
   );
 }

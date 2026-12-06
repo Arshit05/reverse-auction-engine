@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlaceBidInput } from '../../src/shared/schemas.ts';
 import type { BidOutcome, JoinAck, Snapshot } from '../../src/shared/types.ts';
 import { createBidder } from '../../src/web/pages/live/bidding.ts';
-import { formatDuration, remainingMs } from '../../src/web/pages/live/format.ts';
+import { formatDuration, isClosingSoon, remainingMs } from '../../src/web/pages/live/format.ts';
 import { createRoomClient, RETRY_MS, type RoomSocket, type RoomState } from '../../src/web/socket.ts';
 
 const snap = (seq: number) => ({ seq, serverTime: '2026-12-07T00:00:00.000Z' }) as Snapshot;
@@ -159,4 +159,16 @@ describe('live helpers', () => {
     expect(formatDuration(3_661_000)).toBe('1:01:01');
   });
 
+});
+
+describe('closing soon flag', () => {
+  it('is set only for a live auction with 1 ms to 2 minutes left', () => {
+    expect(isClosingSoon('live', 120_000)).toBe(true);
+    expect(isClosingSoon('live', 1)).toBe(true);
+    expect(isClosingSoon('live', 120_001)).toBe(false);
+    expect(isClosingSoon('live', 0)).toBe(false);
+    expect(isClosingSoon('live', null)).toBe(false);
+    expect(isClosingSoon('scheduled', 60_000)).toBe(false);
+    expect(isClosingSoon('closed', 60_000)).toBe(false);
+  });
 });

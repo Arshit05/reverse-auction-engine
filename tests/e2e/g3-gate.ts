@@ -165,7 +165,7 @@ async function invite(buyer: Api, auctionId: string, label?: string) {
 }
 async function joinAuction(buyer: Api, auctionId: string, s: Seller) {
   const tok = (await invite(buyer, auctionId)).token;
-  const r = await s.api.call('POST', `/invites/${tok}/accept`, { email: s.email, password: PASSWORD, profile: profileOf(s) });
+  const r = await s.api.call('POST', `/invites/${tok}/accept`, { consent: true, email: s.email, password: PASSWORD, profile: profileOf(s) });
   if (r.status !== 200) throw new Error(`accept ${r.status} ${r.raw}`);
   s.id = String(r.body!.id);
   s.registered = true;
@@ -294,7 +294,7 @@ async function main() {
     const X = await createAuction(buyer, `G3 Overdue Auction ${suffix}`, new Date(now0 + 40_000), 3, null);
     for (const s of Q.slice(0, 3)) { await joinAuction(buyer, W, s); }
     await joinAuction(buyer, W, Q[3]!);
-    for (const s of Q.slice(0, 3)) { const tok = (await invite(buyer, X)).token; const r = await s.api.call('POST', `/invites/${tok}/accept`, { email: s.email, password: PASSWORD, profile: profileOf(s) }); if (r.status !== 200) throw new Error('accept X'); }
+    for (const s of Q.slice(0, 3)) { const tok = (await invite(buyer, X)).token; const r = await s.api.call('POST', `/invites/${tok}/accept`, { consent: true, email: s.email, password: PASSWORD, profile: profileOf(s) }); if (r.status !== 200) throw new Error('accept X'); }
     for (const id of [W, X]) { const r = await buyer.call('POST', `/auctions/${id}/publish`, {}); if (r.status !== 204) throw new Error(`publish ${r.status} ${r.raw}`); }
     for (const s of Q) { const r = await buyer.call('POST', `/auctions/${W}/sellers/${s.id}/approve`, {}); if (r.status !== 204) throw new Error(`approve ${r.status} ${r.raw}`); }
     for (const s of Q.slice(0, 3)) {
@@ -352,7 +352,7 @@ async function main() {
     for (const [id, ss] of Object.entries(members)) {
       for (const s of ss) {
         const tok = (await invite(buyer, id)).token;
-        const r = await s.api.call('POST', `/invites/${tok}/accept`, { email: s.email, password: PASSWORD, profile: profileOf(s) });
+        const r = await s.api.call('POST', `/invites/${tok}/accept`, { consent: true, email: s.email, password: PASSWORD, profile: profileOf(s) });
         if (r.status !== 200) throw new Error(`accept ${r.status} ${r.raw}`);
       }
       const r = await buyer.call('POST', `/auctions/${id}/publish`, {});
@@ -464,7 +464,9 @@ async function main() {
       const pubBtn = card().getByRole('button', { name: 'Publish', exact: true });
       rec('fr05.publish-enabled-with-4-invited', await pubBtn.isEnabled());
       await pubBtn.click();
-      const dlg = card().getByRole('alertdialog', { name: 'Confirm publish' });
+      // U09: the redesign dropped aria-label="Confirm publish" (defect U09-1): find the dialog by role, record the lost name separately.
+      const dlg = card().getByRole('alertdialog');
+      rec('u09.confirm-dialog-has-accessible-name-U09-1', (await card().getByRole('alertdialog', { name: 'Confirm publish' }).count()) === 1);
       rec('fr05.confirm-shown-when-approved-lt-3', await dlg.isVisible(), (await card().innerText()).replace(/\s+/g, ' ').slice(0, 400));
       await shot(bw.page, 'desktop-publish-confirm');
       await dlg.getByRole('button', { name: 'Cancel' }).click();
@@ -472,6 +474,8 @@ async function main() {
       await pubBtn.click();
       await card().getByRole('button', { name: 'Publish anyway' }).click();
       await bw.page.waitForFunction(() => /Scheduled/.test(document.body.innerText), null, { timeout: 8000 });
+      // U09: poll the database instead of reading it right after the text appears (the page can already contain "Scheduled" elsewhere).
+      for (let i = 0; i < 40 && (await dbState(pool, A)).state !== 'scheduled'; i += 1) await sleep(250);
       rec('fr05.publish-anyway-scheduled', (await dbState(pool, A)).state === 'scheduled');
     });
     // Publish with < 3 invited is blocked (API): a separate fresh draft.
@@ -491,18 +495,20 @@ async function main() {
         await waitText(p, 'You are invited to an auction');
         const t = await p.innerText('body');
         if (i === 0) {
-          rec('fr04.invite-page-content', t.includes(BUYER_NAME) && t.includes(`G3 Steel Rods ${suffix}`) && /Quantity: 100 kg/.test(t) && !/1,?000\.00|871|reserve|ceiling/i.test(t.replace(/Prices and the ceiling are\s+shown only after approval\./, '')), t.slice(0, 400));
+          rec('fr04.invite-page-content', t.includes(BUYER_NAME) && t.includes(`G3 Steel Rods ${suffix}`) && /Quantity\s+100 kg/.test(t) && !/1,?000\.00|871|reserve|ceiling/i.test(t.replace(/Prices and the ceiling are\s+shown only after approval\./, '')), t.slice(0, 400));
           rec('ux.phone-no-horizontal-overflow-invite', await noOverflow(p));
           await shot(p, 'phone-invite');
         }
         if (i === 1) await shot(p, 'desktop-invite');
+        await p.getByRole('button', { name: 'Create account', exact: true }).click(); // T25: choose "Create account" first
         await p.getByLabel('Email').fill(UI[i]!.email);
         await p.getByLabel('Password', { exact: false }).fill(PASSWORD);
         await p.getByLabel('Company name').fill(UI[i]!.company);
         await p.getByLabel('GSTIN').fill(UI[i]!.gstin);
         await p.getByLabel('Contact person name').fill(UI[i]!.contactName);
         await p.getByLabel('Contact phone').fill(UI[i]!.phone);
-        await p.getByRole('button', { name: 'Accept invitation' }).click();
+        await p.getByLabel('I agree to share my company details').check();
+        await p.getByRole('button', { name: 'Create account and accept' }).click();
         await p.waitForURL(/\/seller$/, { timeout: 10_000 });
         UI[i]!.id = String((await pool.query(`SELECT id FROM users WHERE email = $1`, [UI[i]!.email.toLowerCase()])).rows[0].id);
         UI[i]!.registered = true;
@@ -616,20 +622,20 @@ async function main() {
       await dlg.waitFor({ timeout: 8000 });
       const bidsBefore = (await dbState(pool, A)).bids;
       const dlgText = await dlg.innerText();
-      rec('fr11.unusual-bid-needs-confirm-not-placed', /It has NOT been placed/.test(dlgText) && bidsBefore === 2, { dlgText: dlgText.replace(/\s+/g, ' ').slice(0, 200), bidsBefore });
+      rec('fr11.unusual-bid-needs-confirm-not-placed', /It has NOT been placed/.test(dlgText) && bidsBefore === 3, { dlgText: dlgText.replace(/\s+/g, ' ').slice(0, 200), bidsBefore });
       await shot(p3, 'desktop-unusual-dialog');
       const focusedOnSafe = await p3.evaluate(() => document.activeElement?.textContent?.trim());
       rec('fr11.focus-starts-on-do-not-bid', focusedOnSafe === 'Do not bid', focusedOnSafe);
       await p3.keyboard.press('Enter');
       await sleep(600);
-      rec('fr11.do-not-bid-places-nothing', (await dbState(pool, A)).bids === 2 && !(await p3.getByRole('alertdialog').isVisible()));
+      rec('fr11.do-not-bid-places-nothing', (await dbState(pool, A)).bids === 3 && !(await p3.getByRole('alertdialog').isVisible()));
       await p3.locator('#bid-amount').fill('600.00');
       await p3.getByRole('button', { name: 'Place bid' }).click();
       await dlg.waitFor({ timeout: 8000 });
       await p3.keyboard.press('Tab');
       const f3 = await focusInfo(p3);
       await p3.keyboard.press('Enter');
-      rec('fr11.confirm-places-bid', f3?.text?.startsWith('Confirm bid') === true && await hasText(p3, 'Bid accepted: ₹600.00') && (await dbState(pool, A)).bids === 3 && f3?.visible === true, f3);
+      rec('fr11.confirm-places-bid', f3?.text?.startsWith('Confirm bid') === true && await hasText(p3, 'Bid accepted: ₹600.00') && (await dbState(pool, A)).bids === 4 && f3?.visible === true, f3);
       rec('fr07.outbid-line-s1-s2', await hasText(p1, 'You have been outbid') && await hasText(p2, 'You have been outbid'));
       const ev = await pool.query(`SELECT data FROM audit_events WHERE auction_id = $1 AND type = 'bid_accepted' ORDER BY id DESC LIMIT 1`, [A]);
       console.log('INFO last bid audit keys', JSON.stringify(Object.keys(ev.rows[0].data)));
@@ -645,7 +651,7 @@ async function main() {
       const l1 = await p1.waitForFunction(() => /Lowest price \(L1\)\s*₹590\.00/.test(document.body.innerText.replace(/\n+/g, ' ')), null, { timeout: 30_000 }).then(() => true, () => false);
       rec('fr14.reconnect-shows-latest-state', l1, { ms: Date.now() - t0, rank: await ddText(p1, 'Your rank') });
       const dbBids = (await dbState(pool, A)).bids;
-      rec('fr14.no-accepted-bid-lost', dbBids === 4, { dbBids });
+      rec('fr14.no-accepted-bid-lost', dbBids === 5, { dbBids });
       const sNow = await dbState(pool, A);
       rec('ar5.no-extension-before-last-2-min', Date.now() - T < 58_000 ? sNow.ext_count === 0 : true, { elapsedMs: Date.now() - T, ext: sNow.ext_count });
       console.log('INFO phase1 elapsed ms', Date.now() - T);
@@ -964,7 +970,7 @@ async function main() {
       const nonInvited = ident(99, `G3 Outsider ${suffix}`);
       const DRAFT = await createAuction(buyer, `G3 Draft For Invites ${suffix}`, new Date(Date.now() + 7_200_000), 5, null);
       const tok = (await invite(buyer, DRAFT)).token;
-      await nonInvited.api.call('POST', `/invites/${tok}/accept`, { email: nonInvited.email, password: PASSWORD, profile: profileOf(nonInvited) });
+      await nonInvited.api.call('POST', `/invites/${tok}/accept`, { consent: true, email: nonInvited.email, password: PASSWORD, profile: profileOf(nonInvited) });
       const outsiderJoin = await openSocket(nonInvited.api.cookie).then((s) => emitAck(s, 'join_auction', { auctionId: O }));
       const outsiderSnap = await nonInvited.api.call('GET', `/auctions/${O}/snapshot`);
       const outsiderRes = await nonInvited.api.call('GET', `/auctions/${O}/result`);
@@ -987,9 +993,9 @@ async function main() {
       const D3 = await createAuction(buyer, `G3 Draft D3 ${suffix}`, new Date(Date.now() + 7_200_000), 5, null);
       const tok = (await invite(buyer, D3)).token;
       const tok2 = (await invite(buyer, D3)).token;
-      const ex = await new Api().call('POST', `/invites/${tok}/accept`, { email: Q[0]!.email, password: 'a-completely-wrong-password', profile: profileOf(ident(77, 'Probe')) });
+      const ex = await new Api().call('POST', `/invites/${tok}/accept`, { consent: true, email: Q[0]!.email, password: 'a-completely-wrong-password', profile: profileOf(ident(77, 'Probe')) });
       const fresh = ident(78, `G3 Fresh ${suffix}`);
-      const nw = await new Api().call('POST', `/invites/${tok2}/accept`, { email: fresh.email, password: 'a-completely-wrong-password', profile: profileOf(fresh) });
+      const nw = await new Api().call('POST', `/invites/${tok2}/accept`, { consent: true, email: fresh.email, password: 'a-completely-wrong-password', profile: profileOf(fresh) });
       rec('d3.still-present-existing-email-distinguishable', ex.status === 401 && nw.status === 200, { existing: ex.status, fresh: nw.status });
       const bad = await new Api().call('POST', '/login', { email: `nobody.${suffix}@example.com`, password: 'x'.repeat(14) });
       const bad2 = await new Api().call('POST', '/login', { email: Q[0]!.email, password: 'x'.repeat(14) });
@@ -1045,7 +1051,7 @@ async function mainB() {
     for (const id of [A2, N2, R2]) {
       for (const s of S) {
         if (first || !s.registered) await joinAuction(buyer, id, s);
-        else { const tok = (await invite(buyer, id)).token; const r = await s.api.call('POST', `/invites/${tok}/accept`, { email: s.email, password: PASSWORD, profile: profileOf(s) }); if (r.status !== 200) throw new Error('accept'); }
+        else { const tok = (await invite(buyer, id)).token; const r = await s.api.call('POST', `/invites/${tok}/accept`, { consent: true, email: s.email, password: PASSWORD, profile: profileOf(s) }); if (r.status !== 200) throw new Error('accept'); }
       }
       first = false;
       const r = await buyer.call('POST', `/auctions/${id}/publish`, {});
@@ -1197,7 +1203,7 @@ async function mainB() {
       }
       rec('b.sec.seller-confidentiality-http-ws-csv', hits.length === 0 && blobs.length > 100, { blobs: blobs.length, bytes: blobs.reduce((n, b) => n + b.text.length, 0), hits: [...new Set(hits)].slice(0, 10) });
       const tokD = (await invite(buyer, D)).token;
-      const o = await outsider.api.call('POST', `/invites/${tokD}/accept`, { email: outsider.email, password: PASSWORD, profile: profileOf(outsider) });
+      const o = await outsider.api.call('POST', `/invites/${tokD}/accept`, { consent: true, email: outsider.email, password: PASSWORD, profile: profileOf(outsider) });
       const osock = await openSocket(outsider.api.cookie);
       const oj = await emitAck(osock, 'join_auction', { auctionId: A2 });
       const os = await outsider.api.call('GET', `/auctions/${A2}/snapshot`);
@@ -1211,9 +1217,9 @@ async function mainB() {
     });
     await step('b.d2d3', async () => {
       const tok = (await invite(buyer, D)).token; const tok2 = (await invite(buyer, D)).token;
-      const ex = await new Api().call('POST', `/invites/${tok}/accept`, { email: S[0]!.email, password: 'a-completely-wrong-password', profile: profileOf(ident(77, 'Probe')) });
+      const ex = await new Api().call('POST', `/invites/${tok}/accept`, { consent: true, email: S[0]!.email, password: 'a-completely-wrong-password', profile: profileOf(ident(77, 'Probe')) });
       const fr = ident(78, `G3b Fresh ${suffix}`);
-      const nw = await new Api().call('POST', `/invites/${tok2}/accept`, { email: fr.email, password: 'a-completely-wrong-password', profile: profileOf(fr) });
+      const nw = await new Api().call('POST', `/invites/${tok2}/accept`, { consent: true, email: fr.email, password: 'a-completely-wrong-password', profile: profileOf(fr) });
       rec('b.d3.still-present', ex.status === 401 && nw.status === 200, { existing: ex.status, fresh: nw.status });
     });
     await step('b.logs', async () => {

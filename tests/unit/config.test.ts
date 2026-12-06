@@ -10,6 +10,14 @@ const env = {
 };
 
 describe('loadConfig', () => {
+  it('sign-up limit multiplier: default 1, honoured outside production, forced to 1 in production', () => {
+    expect(loadConfig(env).signupLimitMultiplier).toBe(1);
+    expect(loadConfig({ ...env, DEV_SIGNUP_LIMIT_MULTIPLIER: '20' }).signupLimitMultiplier).toBe(20);
+    const prod = { ...env, NODE_ENV: 'production', APP_ORIGIN: 'https://example.com', DEV_SIGNUP_LIMIT_MULTIPLIER: '20' };
+    expect(loadConfig(prod).signupLimitMultiplier).toBe(1);
+    expect(() => loadConfig({ ...env, DEV_SIGNUP_LIMIT_MULTIPLIER: '0' })).toThrow('DEV_SIGNUP_LIMIT_MULTIPLIER');
+  });
+
   it('accepts a complete environment', () => {
     expect(loadConfig({ ...env, PORT: '' })).toMatchObject({ port: 3000, isProduction: false });
   });
