@@ -1,0 +1,102 @@
+// T05: supplier verification (PRD 3.2, FR-62): seller resubmit, buyer approve/reject. Paths are relative to /api.
+import { Router, type Request, type Response } from 'express';
+import type pg from 'pg';
+import { emptyBodySchema, idSchema, profileSchema, rejectSellerSchema } from '../../shared/schemas.ts';
+import type { Id } from '../../shared/types.ts';
+import { writeAudit } from '../audit.ts';
+import { requireAuctionAccess, requireRole } from '../auth/guards.ts';
+import { currentUser } from '../auth/session.ts';
+import type { AppContext } from '../context.ts';
+import { withTransaction } from '../db.ts';
+import { parseInput, sendError } from './http.ts';
+import { lockSellerAuctions, upsertProfile } from './setup-db.ts';
+
+type Decision = { kind: 'approve' } | { kind: 'reject'; reason: string };
+
+export function sellersRouter(ctx: AppContext): Router {
+  const router = Router();
+  const { pool } = ctx;
+
+  // Seller corrects details for one buyer; back to Pending. Approved details are locked.
+  router.put('/profile/:buyerId', requireRole('seller'), async (req, res) => {
+    const buyerId = idSchema.safeParse(req.params.buyerId);
+    if (!buyerId.success) return sendError(res, 'not_found');
+    const parsed = parseInput(profileSchema, req.body);
+    if (!parsed.ok) return void res.status(400).json(parsed.error);
+    const user = currentUser(req)!;
+    const result = await withTransaction(pool, async (client) => {
+      const touched = await lockSellerAuctions(client, buyerId.data, user.id);
+      const outcome = await upsertProfile(client, user.id, buyerId.data, parsed.data, 'resubmit_only');
+      if (outcome === 'profile_resubmitted') {
+        await writeAudit(client, {
+          type: outcome, actorUserId: user.id, data: { buyerId: buyerId.data }, ip: req.ip,
+        });
+      }
+      return { outcome, touched };
+    });
+    if (result.outcome === 'missing') return sendError(res, 'not_found');
+    if (result.outcome === 'locked') return sendError(res, 'conflict');
+    for (const id of result.touched) ctx.onCommit(id);
+    res.status(204).end();
+  });
+
+  const decide = (kind: Decision['kind']) =>
+    async (req: Request, res: Response) => {
+      const sellerId = idSchema.safeParse(req.params.sid);
+      if (!sellerId.success) return sendError(res, 'not_found');
+      const parsed = kind === 'approve'
+        ? parseInput(emptyBodySchema, req.body)
+        : parseInput(rejectSellerSchema, req.body);
+      if (!parsed.ok) return void res.status(400).json(parsed.error);
+      const decision: Decision = 'reason' in parsed.data
+        ? { kind: 'reject', reason: parsed.data.reason }
+        : { kind: 'approve' };
+      const buyer = currentUser(req)!;
+      const auctionId = String(req.params.id);
+
+      const result = await withTransaction(pool, async (client) => {
+        // Auction locks first (approve-while-live, SEC-041), then the profile.
+        const touched = await lockSellerAuctions(client, buyer.id, sellerId.data, auctionId);
+        // Only this buyer's own invitees (SEC-012): an accepted invitation to this auction.
+        const invited = await client.query(
+          'SELECT 1 FROM invitations WHERE auction_id = $1 AND seller_id = $2 AND used_at IS NOT NULL',
+          [auctionId, sellerId.data],
+        );
+        const p = await client.query<{ status: string }>(
+          'SELECT status FROM seller_profiles WHERE seller_id = $1 AND buyer_id = $2 FOR UPDATE',
+          [sellerId.data, buyer.id],
+        );
+        const status = p.rows[0]?.status;
+        if (invited.rows.length === 0 || status === undefined) return { error: 'not_found' as const };
+        if (status === 'approved') return { error: 'conflict' as const }; // final, no revoke
+        await applyDecision(client, sellerId.data, buyer.id, decision);
+        await writeAudit(client, {
+          type: decision.kind === 'approve' ? 'seller_approved' : 'seller_rejected',
+          auctionId, actorUserId: buyer.id, ip: req.ip,
+          data: decision.kind === 'approve'
+            ? { sellerId: sellerId.data, previous: status }
+            : { sellerId: sellerId.data, previous: status, reason: decision.reason },
+        });
+        return { error: null, touched };
+      });
+      if (result.error) return sendError(res, result.error);
+      for (const id of result.touched) ctx.onCommit(id);
+      res.status(204).end();
+    };
+
+  const owner = requireAuctionAccess(pool, ['buyer']);
+  router.post('/auctions/:id/sellers/:sid/approve', owner, decide('approve'));
+  router.post('/auctions/:id/sellers/:sid/reject', owner, decide('reject'));
+  return router;
+}
+
+async function applyDecision(
+  client: Pick<pg.ClientBase, 'query'>, sellerId: Id, buyerId: Id, decision: Decision,
+): Promise<void> {
+  await client.query(
+    `UPDATE seller_profiles SET status = $3, reject_reason = $4, updated_at = clock_timestamp()
+     WHERE seller_id = $1 AND buyer_id = $2`,
+    [sellerId, buyerId, decision.kind === 'approve' ? 'approved' : 'rejected',
+      decision.kind === 'reject' ? decision.reason : null],
+  );
+}
