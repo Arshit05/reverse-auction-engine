@@ -7,7 +7,6 @@ export function navFor(role: Role): NavItem[] {
   if (role === 'buyer') {
     return [
       { to: '/buyer', label: 'My auctions' },
-      { to: '/buyer/auctions/new', label: 'New auction' },
     ];
   }
   return [{ to: '/seller', label: 'My auctions' }];

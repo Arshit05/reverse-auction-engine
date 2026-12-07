@@ -41,10 +41,7 @@ function BuyerList() {
       <FormError message={error} />
       {!data && !error && <Loading />}
       {auctions?.length === 0 && (
-        <EmptyState
-          title="Run your first auction"
-          action={<ButtonLink to="/buyer/auctions/new">Create your first auction</ButtonLink>}
-        >
+        <EmptyState title="Run your first auction">
           <p>No auctions yet. It takes three steps:</p>
           <ol className="steps">
             <li>Describe the product, quantity and price rules.</li>

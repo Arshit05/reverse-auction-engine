@@ -110,7 +110,6 @@ describe('header navigation (U01)', () => {
   it('shows role-based links only', () => {
     expect(navFor('buyer')).toEqual([
       { to: '/buyer', label: 'My auctions' },
-      { to: '/buyer/auctions/new', label: 'New auction' },
     ]);
     expect(navFor('seller')).toEqual([{ to: '/seller', label: 'My auctions' }]);
   });
