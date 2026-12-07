@@ -50,20 +50,29 @@ export function authRouter(ctx: AppContext): Router {
   });
 
   router.post('/logout', async (req, res) => {
+    const endedSession = currentUser(req) ? req.sessionID : null;
     await destroySession(req);
+    // SEC-103: this session's sockets are disconnected at once, after the store row is gone.
+    if (endedSession) ctx.sessionEnded(endedSession);
     res.clearCookie(sessionCookieName(ctx.config.isProduction), sessionCookieOptions(ctx.config.isProduction));
     res.status(204).end();
   });
 
   router.get('/me', requireAuth, async (req, res) => {
     const user = currentUser(req);
-    const found = await pool.query<Me>('SELECT id, email, role FROM users WHERE id = $1', [user?.id]);
+    const found = await pool.query<Me & { display_name: string | null }>(
+      'SELECT id, email, role, display_name FROM users WHERE id = $1', [user?.id],
+    );
     const me = found.rows[0];
     if (!me) {
       await destroySession(req);
       return void res.status(401).json({ error: 'unauthenticated' } satisfies ApiError);
     }
-    res.json({ id: me.id, email: me.email, role: me.role } satisfies Me);
+    // Rev 9 (FR-74): buyers see their business name; sellers' payload is unchanged.
+    const body: Me = me.role === 'buyer'
+      ? { id: me.id, email: me.email, role: me.role, displayName: me.display_name }
+      : { id: me.id, email: me.email, role: me.role };
+    res.json(body);
   });
 
   return router;

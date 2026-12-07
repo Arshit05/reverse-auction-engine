@@ -19,7 +19,7 @@ import { iso, parseInput, sendError } from './http.ts';
 import { lockSellerAuctions, type ProfileData, UNUSED_SQL, upsertProfile } from './setup-db.ts';
 
 export const INVITE_TTL_HOURS = 72;
-const OPEN_STATES: readonly AuctionState[] = ['draft', 'scheduled', 'live'];
+const OPEN_STATES: readonly AuctionState[] = ['draft', 'scheduled', 'live', 'waiting'];
 
 /** 32 random bytes, base64url (43 chars). Only the SHA-256 hex digest is stored (SEC-008). */
 export function newInviteToken(): string {
@@ -45,7 +45,7 @@ const INVITE_LIST_SQL = `
          WHEN revoked_at IS NOT NULL THEN 'revoked'
          WHEN expires_at <= clock_timestamp() THEN 'expired'
          ELSE 'unused' END AS status
-  FROM invitations WHERE auction_id = $1
+  FROM invitations WHERE auction_id = $1 AND kind = 'link'
   ORDER BY created_at DESC, id`;
 
 export interface InviteListRow {
@@ -68,14 +68,16 @@ type RevokeResult = 'revoked' | 'not_found' | 'conflict';
 async function revokeInvite(db: Db, auctionId: Id, invitationId: Id): Promise<RevokeResult> {
   const r = await db.query(
     `UPDATE invitations SET revoked_at = clock_timestamp()
-     WHERE id = $1 AND auction_id = $2 AND used_at IS NULL AND revoked_at IS NULL RETURNING id`,
+     WHERE id = $1 AND auction_id = $2 AND kind = 'link' AND used_at IS NULL AND revoked_at IS NULL RETURNING id`,
     [invitationId, auctionId],
   );
   if (r.rowCount) {
     await db.query('UPDATE auctions SET seq = seq + 1 WHERE id = $1', [auctionId]); // buyer view republishes
     return 'revoked';
   }
-  const exists = await db.query('SELECT 1 FROM invitations WHERE id = $1 AND auction_id = $2', [invitationId, auctionId]);
+  const exists = await db.query(
+    `SELECT 1 FROM invitations WHERE id = $1 AND auction_id = $2 AND kind = 'link'`, [invitationId, auctionId],
+  );
   return exists.rows.length > 0 ? 'conflict' : 'not_found';
 }
 

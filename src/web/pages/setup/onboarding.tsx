@@ -15,7 +15,7 @@ import { errorMessage, type FieldErrors } from './format.ts';
 import { PrivacyNotice } from './notices.tsx';
 import { Field, FormError, formValues, SignedIn, useLoad, useSubmit } from './ui.tsx';
 
-function ProfileFields({ errors, initial }: { errors: FieldErrors; initial?: Record<string, string> }) {
+export function ProfileFields({ errors, initial }: { errors: FieldErrors; initial?: Record<string, string> }) {
   return (
     <>
       <Field label="Company name" name="companyName" defaultValue={initial?.companyName} maxLength={200} autoComplete="organization" errors={errors} />
@@ -26,7 +26,7 @@ function ProfileFields({ errors, initial }: { errors: FieldErrors; initial?: Rec
   );
 }
 
-function readProfile(value: (name: string) => string) {
+export function readProfile(value: (name: string) => string) {
   return {
     companyName: value('companyName'),
     gstin: value('gstin'),
@@ -173,10 +173,8 @@ function LoginStep({ onSignedIn, onCreate }: { onSignedIn: (me: Me) => void; onC
   );
 }
 
-/** Signed-in seller: details pre-filled from the latest profile (SEC-086d), then claim. */
-function ClaimForm({ token, info }: { token: string; info: InviteInfo }) {
-  const navigate = useNavigate();
-  const form = useSubmit();
+/** The seller's own latest details, for pre-filling. Null while loading; a failure just leaves them empty. */
+export function useLatestProfile(): LatestProfile | null {
   const [latest, setLatest] = useState<LatestProfile | null>(null);
   useEffect(() => {
     let live = true;
@@ -188,6 +186,14 @@ function ClaimForm({ token, info }: { token: string; info: InviteInfo }) {
       live = false;
     };
   }, []);
+  return latest;
+}
+
+/** Signed-in seller: details pre-filled from the latest profile (SEC-086d), then claim. */
+function ClaimForm({ token, info }: { token: string; info: InviteInfo }) {
+  const navigate = useNavigate();
+  const form = useSubmit();
+  const latest = useLatestProfile();
   if (!latest) return <Loading />;
   return (
     <form
@@ -258,17 +264,7 @@ function ResubmitForm() {
   const buyerId = idSchema.safeParse(useParams().buyerId);
   const form = useSubmit();
   const [done, setDone] = useState(false);
-  const [latest, setLatest] = useState<LatestProfile | null>(null);
-  useEffect(() => {
-    let live = true;
-    api<LatestProfile>('GET', '/profile/latest').then(
-      (r) => live && setLatest(r),
-      () => live && setLatest({ profile: null }), // pre-fill is optional
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
+  const latest = useLatestProfile();
 
   return (
     <>

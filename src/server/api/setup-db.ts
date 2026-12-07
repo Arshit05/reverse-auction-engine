@@ -31,6 +31,41 @@ export const UNUSED_SQL = `(i.used_at IS NULL AND i.revoked_at IS NULL AND i.exp
 /** Counts an invitation as "invited" once accepted, or while its link is still usable (AR-14). */
 export const INVITED_SQL = `(${REGISTERED_SQL} OR ${UNUSED_SQL})`;
 
+/**
+ * Per-auction eligibility (ARCH 16.4a, SEC-098): the one rule for "approved participant of this auction".
+ * Aliases: `i` = the invitations row for (auction, seller); `p` = seller_profiles LEFT JOINed on
+ * (seller, auction's buyer). Approved means the pair is approved (PRD 3.2) or the seller's join request for
+ * this auction is. It is keyed on the request, not the invitation kind, so a seller who claimed an invite
+ * link while the request was open counts too. NULL or false when `i` is missing: wrap it in
+ * COALESCE(..., false) where a boolean is selected.
+ */
+export const ELIGIBLE_SQL = `(i.used_at IS NOT NULL AND (p.status = 'approved' OR EXISTS (
+  SELECT 1 FROM join_requests jr
+   WHERE jr.auction_id = i.auction_id AND jr.seller_id = i.seller_id AND jr.status = 'approved')))`;
+
+/**
+ * Whose company details the buyer sees for a participant (ARCH 16.4a, SEC-098): the approved join
+ * request's for a request participant, and whenever the pair is not approved (the seller can still edit
+ * an unreviewed pair profile); otherwise the pair's. Aliases as above plus `r` = the approved
+ * join_requests row, LEFT JOINed on (auction, seller); `n` is an optional alias suffix.
+ */
+export const viaRequestSql = (n = '') =>
+  `(i${n}.kind = 'request' OR (r${n}.id IS NOT NULL AND p${n}.status IS DISTINCT FROM 'approved'))`;
+export const detailSql = (column: 'company_name' | 'gstin' | 'contact_name' | 'contact_phone', n = '') =>
+  `CASE WHEN ${viaRequestSql(n)} THEN r${n}.${column} ELSE p${n}.${column} END`;
+
+/** FR-78 start count: invited and request participants both count (ARCH 16.4a). */
+export async function countEligible(db: Db, auctionId: Id): Promise<number> {
+  const r = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM invitations i
+       JOIN auctions a ON a.id = i.auction_id
+       LEFT JOIN seller_profiles p ON p.seller_id = i.seller_id AND p.buyer_id = a.buyer_id
+      WHERE i.auction_id = $1 AND ${ELIGIBLE_SQL}`,
+    [auctionId],
+  );
+  return r.rows[0]?.n ?? 0;
+}
+
 export interface ProfileData { companyName: string; gstin: string; contactName: string; contactPhone: string }
 export type ProfileEvent = 'profile_submitted' | 'profile_resubmitted';
 

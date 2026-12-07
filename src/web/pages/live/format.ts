@@ -38,6 +38,22 @@ export function isOpen(state: AuctionState | SellerAuctionState): boolean {
   return state === 'scheduled' || state === 'live';
 }
 
+/** The rules can be accepted while open, and while waiting for a new start time (FR-78). */
+export function takesRulesAcceptance(state: AuctionState | SellerAuctionState): boolean {
+  return isOpen(state) || state === 'waiting';
+}
+
+/** Only an auction that has ended has a final bid; a draft or waiting one has not run. */
+export function hasEnded(state: AuctionState | SellerAuctionState): boolean {
+  return !takesRulesAcceptance(state) && state !== 'draft';
+}
+
+/** The buyer's "Not bid yet" list is empty: either nobody is there to bid, or all of them have. */
+export function allBidText(joinedCount: number, listed: boolean): string {
+  if (joinedCount === 0) return listed ? 'No approved sellers yet.' : 'No sellers have joined yet.';
+  return listed ? 'Every seller who joined has bid.' : 'Everyone invited has bid.';
+}
+
 /** The last two minutes of a live auction read as "closing soon" (display only; the server decides when it ends). */
 export const CLOSING_SOON_MS = 120_000;
 

@@ -68,6 +68,8 @@ export const auctionInputSchema = z
     step: moneySchema,
     startAt: z.iso.datetime({ offset: true }), // "in the future" is checked against the DB clock
     durationMin: z.number().int().min(1).max(10_080),
+    // Rev 9 (FR-73): create defaults to private; a draft edit without it keeps the stored value.
+    visibility: z.enum(['private', 'listed']).optional(),
   })
   .refine((a) => a.reserve === null || a.reserve <= a.ceiling, {
     path: ['reserve'],
@@ -95,7 +97,39 @@ export const cancelSchema = z.strictObject({ reason });
 export const overrideSchema = z.strictObject({ sellerId: idSchema, reason });
 export const acceptRulesSchema = z.strictObject({ tcVersion: z.string().min(1).max(40) });
 
-export const joinAuctionSchema = z.strictObject({ auctionId: idSchema });
+// ---------- Rev 9 (ARCH 16.6) ----------
+/** Join request (SEC-097): profile optional only when the pair is already approved; consent always. */
+export const joinRequestSchema = z.strictObject({
+  profile: profileSchema.optional(),
+  consent: z.literal(true, 'consent_required'),
+});
+export const rejectRequestSchema = z.strictObject({ reason });
+/** Reschedule from Waiting: "more than 15 minutes ahead" is checked against the DB clock (SEC-042). */
+export const rescheduleSchema = startTimeSchema;
+
+export const DISPLAY_NAME_MAX = 80;
+/** Control, format (incl. zero-width) and lone surrogate characters are never allowed (SEC-106). */
+const FORBIDDEN_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Cs}]/u;
+
+/** Trim and collapse inner whitespace: the stored form, matching the unique index's normalisation. */
+export function normaliseDisplayName(raw: string): string {
+  return raw.trim().replace(/\s+/gu, ' ');
+}
+
+/** FR-74 / SEC-106 business name: 1..80 code points after normalising; no `@` (no email as a name). */
+export const displayNameSchema = z
+  .string()
+  .max(1000)
+  .refine((s) => !FORBIDDEN_NAME_CHARS.test(s), 'invalid_characters')
+  .refine((s) => !s.includes('@'), 'invalid_at_sign')
+  .transform(normaliseDisplayName)
+  .refine((s) => {
+    const length = [...s].length;
+    return length >= 1 && length <= DISPLAY_NAME_MAX;
+  }, 'invalid_length');
+export const accountUpdateSchema = z.strictObject({ displayName: displayNameSchema });
+
+export const joinAuctionSchema =z.strictObject({ auctionId: idSchema });
 export const placeBidSchema = z.strictObject({
   auctionId: idSchema,
   amount: moneySchema,
@@ -115,5 +149,9 @@ export type RejectSellerInput = z.input<typeof rejectSellerSchema>;
 export type CancelInput = z.input<typeof cancelSchema>;
 export type OverrideInput = z.input<typeof overrideSchema>;
 export type AcceptRulesInput = z.input<typeof acceptRulesSchema>;
-export type JoinAuctionInput = z.input<typeof joinAuctionSchema>;
+export type JoinRequestInput = z.input<typeof joinRequestSchema>;
+export type RejectRequestInput = z.input<typeof rejectRequestSchema>;
+export type RescheduleInput = z.input<typeof rescheduleSchema>;
+export type AccountUpdateInput = z.input<typeof accountUpdateSchema>;
+export type JoinAuctionInput =z.input<typeof joinAuctionSchema>;
 export type PlaceBidInput = z.input<typeof placeBidSchema>;

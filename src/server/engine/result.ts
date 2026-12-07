@@ -9,6 +9,7 @@ import { idSchema } from '../../shared/schemas.ts';
 import type {
   AuctionState, AwardKind, AwardView, BuyerResult, Id, SellerResult,
 } from '../../shared/types.ts';
+import { detailSql, ELIGIBLE_SQL } from '../api/setup-db.ts';
 
 /** States with a result. Closed is transient and never stored. */
 export const RESULT_STATES: readonly AuctionState[] = ['awarded', 'no_bids', 'reserve_not_met', 'cancelled'];
@@ -59,6 +60,16 @@ export interface ResultData {
 
 type Db = Pick<pg.ClientBase, 'query'>;
 
+/**
+ * Joins for one seller (`sellerCol`) of this auction ($1, buyer $2): invitation `i`, pair `p` and the
+ * approved request `r`. `detailSql` picks whose details are shown (ARCH 16.4a).
+ */
+const participantJoins = (sellerCol: string) => `
+       LEFT JOIN invitations i ON i.auction_id = $1 AND i.seller_id = ${sellerCol}
+       LEFT JOIN seller_profiles p ON p.seller_id = ${sellerCol} AND p.buyer_id = $2
+       LEFT JOIN join_requests r ON r.auction_id = $1 AND r.seller_id = ${sellerCol} AND r.status = 'approved'`;
+const COMPANY_SQL = detailSql('company_name');
+
 async function readAll(db: Db, auctionId: Id): Promise<ResultData | null> {
   const a = await db.query<AuctionRow>(
     `SELECT id, buyer_id, product, qty, unit, delivery_terms, state, start_at, end_at, ceiling_paise,
@@ -70,18 +81,16 @@ async function readAll(db: Db, auctionId: Id): Promise<ResultData | null> {
   const auction = a.rows[0];
   if (!auction) return null;
   const awards = await db.query<AwardRow>(
-    `SELECT w.id, w.seller_id, w.amount_paise, w.kind, w.reason, w.created_at, sp.company_name
-       FROM awards w
-       LEFT JOIN seller_profiles sp ON sp.seller_id = w.seller_id AND sp.buyer_id = $2
+    `SELECT w.id, w.seller_id, w.amount_paise, w.kind, w.reason, w.created_at, ${COMPANY_SQL} AS company_name
+       FROM awards w ${participantJoins('w.seller_id')}
       WHERE w.auction_id = $1 ORDER BY w.created_at, w.kind`,
     [auctionId, auction.buyer_id],
   );
   const standings = await db.query<StandingRow>(
-    `SELECT p.seller_id, p.best_paise, p.best_seq, COALESCE(sp.status = 'approved', false) AS approved,
-            sp.company_name
-       FROM participants p
-       LEFT JOIN seller_profiles sp ON sp.seller_id = p.seller_id AND sp.buyer_id = $2
-      WHERE p.auction_id = $1`,
+    `SELECT pt.seller_id, pt.best_paise, pt.best_seq, COALESCE(${ELIGIBLE_SQL}, false) AS approved,
+            ${COMPANY_SQL} AS company_name
+       FROM participants pt ${participantJoins('pt.seller_id')}
+      WHERE pt.auction_id = $1`,
     [auctionId, auction.buyer_id],
   );
   const extra = new Map(standings.rows.map((s) => [s.seller_id, s]));

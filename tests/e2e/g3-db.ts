@@ -1,4 +1,4 @@
-// G3 gate (tester), database part: T15 role checks as the runtime role, and the migration chain 001-005
+// G3 gate (tester), database part: T15 role checks as the runtime role, and the migration chain 001-006
 // from an EMPTY database as the owner role. No secrets are printed.
 // Run: node --env-file=.env tests/e2e/g3-db.ts   (Node 24, PostgreSQL up)
 // Needs C:\dev\tools\pg-superuser-password.txt only to create and drop the scratch database g3_empty.
@@ -112,7 +112,7 @@ async function main() {
       const empty = await eo.query(`SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public'`);
       rec('mig.db-is-empty', empty.rows[0].n === 0, empty.rows[0]);
       const applied = await runMigrations(eo);
-      rec('mig.chain-001-005-applied-in-order', JSON.stringify(applied) === JSON.stringify(['001_init.sql', '002_invite_labels.sql', '003_app_role_grants.sql', '004_user_display_name.sql', '005_users_created_via.sql']), applied);
+      rec('mig.chain-001-006-applied-in-order', JSON.stringify(applied) === JSON.stringify(['001_init.sql', '002_invite_labels.sql', '003_app_role_grants.sql', '004_user_display_name.sql', '005_users_created_via.sql', '006_listed_auctions.sql']), applied);
       const again = await runMigrations(eo);
       rec('mig.rerun-is-noop', again.length === 0, again);
       // Concurrent runners: safe

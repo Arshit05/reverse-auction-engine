@@ -366,8 +366,9 @@ describe.skipIf(!url)('real-time layer and snapshots (T08)', () => {
   it('logout ends socket access; engine failures map to service_unavailable', async () => {
     const cookie = await login(sellers[0]!.email);
     const s = await open(cookie);
-    expect((await http('POST', '/logout', cookie, {})).status).toBe(204);
+    // Listen first: since L02 (SEC-103) logout itself disconnects the socket.
     const disconnected = new Promise<void>((resolve) => s.once('disconnect', () => resolve()));
+    expect((await http('POST', '/logout', cookie, {})).status).toBe(204);
     void join(s, randomUUID()).catch(() => undefined);
     await disconnected;
 

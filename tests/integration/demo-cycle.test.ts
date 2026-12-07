@@ -58,7 +58,7 @@ describe.skipIf(!url || !ownerUrl)('seedCycle', () => {
     const joined = await pool.query('SELECT 1 FROM invitations WHERE auction_id = $1 AND used_at IS NOT NULL AND seller_id IS NOT NULL', [r.auctionId]);
     expect(joined.rowCount).toBe(4);
     const spare = await pool.query('SELECT label FROM invitations WHERE auction_id = $1 AND token_hash = $2 AND used_at IS NULL', [
-      r.auctionId, hashInviteToken(r.spareLink.split('/invite/')[1]!),
+      r.auctionId, hashInviteToken(r.spareLink!.split('/invite/')[1]!),
     ]);
     expect(spare.rows[0]).toEqual({ label: 'Spare supplier' });
     const hash = await pool.query('SELECT password_hash FROM users WHERE email = $1', ['cycle-seller1@example.com']);
@@ -84,5 +84,33 @@ describe.skipIf(!url || !ownerUrl)('seedCycle', () => {
     await expect(seedCycle(pool, { appOrigin: origin, durationMin: 241 })).rejects.toThrow('--duration');
     const c = await seedCycle(pool, { appOrigin: origin, durationMin: 240 });
     expect(c.durationMin).toBe(240);
+  });
+
+  it('--listed makes a draft listed auction with a business name and nobody invited', async () => {
+    const before = Date.now();
+    const r = await seedCycle(pool, { appOrigin: origin, listed: true });
+    expect(r.spareLink).toBeNull();
+    expect(r.startAt.getTime() - before).toBeGreaterThan(24 * 60_000);
+    expect(r.startAt.getTime() - Date.now()).toBeLessThanOrEqual(25 * 60_000);
+    expect(r.buyer.password).toBeNull();
+    const a = await pool.query(
+      `SELECT a.state, a.visibility, u.display_name FROM auctions a JOIN users u ON u.id = a.buyer_id WHERE a.id = $1`,
+      [r.auctionId]);
+    expect(a.rows[0]).toEqual({ state: 'draft', visibility: 'listed', display_name: 'Cycle Test Metals Pvt Ltd' });
+    const inv = await pool.query('SELECT 1 FROM invitations WHERE auction_id = $1', [r.auctionId]);
+    expect(inv.rowCount).toBe(0);
+  });
+
+  it('a second buyer email gets its own business name (R9-5)', async () => {
+    const r = await seedCycle(pool, { appOrigin: origin, listed: true, buyerEmail: 'other-buyer@example.com' });
+    expect(r.buyer.company).toBe('Cycle Test Metals Pvt Ltd 2');
+    const again = await seedCycle(pool, { appOrigin: origin, listed: true, buyerEmail: 'other-buyer@example.com' });
+    expect(again.buyer.company).toBe('Cycle Test Metals Pvt Ltd 2');
+  });
+
+  it('--listed refuses a start of 15 minutes or less', async () => {
+    await expect(seedCycle(pool, { appOrigin: origin, listed: true, startInMinutes: 15 })).rejects.toThrow('--start-in');
+    const r = await seedCycle(pool, { appOrigin: origin, listed: true, startInMinutes: 16 });
+    expect(r.spareLink).toBeNull();
   });
 });

@@ -20,6 +20,8 @@ import { BID_RATE, JOIN_RATE, MAX_SOCKETS_PER_USER_PER_AUCTION, TokenBucket } fr
 
 interface SocketData {
   user: SessionUser;
+  /** Session that opened the socket: logout of that session disconnects it (SEC-103). Never logged. */
+  sessionId: string;
   ip: string;
   auctionRoom: string | null;
   bidBucket: TokenBucket;
@@ -28,13 +30,17 @@ interface SocketData {
 
 export type RealtimeServer = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
 type AppSocket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
-type SessionRequest = IncomingMessage & { session?: Session & Partial<SessionData> };
+type SessionRequest = IncomingMessage & { session?: Session & Partial<SessionData>; sessionID?: string };
 type EngineMiddleware = (req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void;
 
 export interface RealtimeDeps {
   /** Injectable for tests; defaults to the T06 engine. */
   placeBid: PlaceBid;
+  /** Session re-validation period for open sockets (SEC-103). Tests shorten it. */
+  revalidateMs?: number;
 }
+
+export const SOCKET_REVALIDATE_MS = 60_000;
 
 /** Same rule as Express `trust proxy` = 1 (SEC-062): the right-most X-Forwarded-For entry. */
 export function clientIp(req: IncomingMessage): string {
@@ -100,11 +106,51 @@ export function attachRealtime(
   ctx.subscribe((auctionId) => void broadcaster.notify(auctionId));
   httpServer.once('close', () => broadcaster.stop());
 
+  // Rev 9 (ARCH 16.7, SEC-103): pushes go only to u:{userId}, after commit; logout ends that session's sockets.
+  ctx.subscribeUserEvents((event) => {
+    if (event.kind === 'notification') {
+      for (const { userId, item } of event.rows) io.to(userRoom(userId)).emit('notification:new', item);
+      ctx.logger.info({ count: event.rows.length }, 'notifications_pushed');
+    } else if (event.kind === 'read') {
+      io.to(userRoom(event.userId)).emit('notification:read', { id: event.notificationId });
+    } else {
+      for (const socket of io.sockets.sockets.values()) {
+        if (socket.data.sessionId === event.sessionId) socket.disconnect(true);
+      }
+    }
+  });
+
+  // Every period, disconnect sockets whose session expired or was destroyed (SEC-103).
+  let revalidating = false;
+  const revalidate = async () => {
+    if (revalidating) return;
+    revalidating = true;
+    try {
+      const checks = [...io.sockets.sockets.values()].map(async (socket) => ({
+        socket, valid: await sessionStillValid(socket).catch(() => false),
+      }));
+      let count = 0;
+      for (const { socket, valid } of await Promise.all(checks)) {
+        if (valid || !socket.connected) continue;
+        socket.disconnect(true);
+        count += 1;
+      }
+      if (count > 0) ctx.logger.info({ count }, 'socket_revalidate_disconnects');
+    } finally {
+      revalidating = false;
+    }
+  };
+  const revalidateTimer = setInterval(() => void revalidate(), deps.revalidateMs ?? SOCKET_REVALIDATE_MS);
+  revalidateTimer.unref();
+  httpServer.once('close', () => clearInterval(revalidateTimer));
+
   io.use((socket, next) => {
-    const user = sessionUser(socket.request as SessionRequest);
-    if (!user) return next(new Error('unauthenticated'));
+    const request = socket.request as SessionRequest;
+    const user = sessionUser(request);
+    if (!user || !request.sessionID) return next(new Error('unauthenticated'));
     socket.data = {
       user,
+      sessionId: request.sessionID,
       ip: clientIp(socket.request),
       auctionRoom: null,
       bidBucket: new TokenBucket(BID_RATE.perSec, BID_RATE.burst),

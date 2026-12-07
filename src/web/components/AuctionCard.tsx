@@ -10,11 +10,14 @@ export function AuctionCard(props: {
   notices?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
+  /** 3 when the card sits under its own section heading. */
+  level?: 2 | 3;
 }) {
+  const Heading = props.level === 3 ? 'h3' : 'h2';
   return (
     <section className="auction-card">
       <div className="auction-card__head">
-        <h2>{props.title}</h2>
+        <Heading>{props.title}</Heading>
         <div className="auction-card__badges">{props.badges}</div>
       </div>
       <KeyFacts facts={props.facts} />

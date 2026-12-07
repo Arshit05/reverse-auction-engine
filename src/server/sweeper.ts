@@ -8,7 +8,8 @@ import { closeIfDue, startIfDue } from './engine/close.ts';
 
 export const SWEEP_INTERVAL_MS = 500;
 
-type SweepDeps = Pick<AppContext, 'pool' | 'onCommit' | 'logger'>;
+/** `notify` pushes start-check notifications after commit (ARCH 16.7); optional for tests. */
+type SweepDeps = Pick<AppContext, 'pool' | 'onCommit' | 'logger'> & Partial<Pick<AppContext, 'notify'>>;
 
 /** One pass. Errors on one auction are logged and do not stop the others. */
 export async function sweepOnce(ctx: SweepDeps): Promise<void> {
@@ -21,7 +22,11 @@ export async function sweepOnce(ctx: SweepDeps): Promise<void> {
   for (const { id } of due.rows) {
     try {
       // A scheduled auction whose end already passed (process was down) goes live, then closes.
-      await startIfDue(ctx, id);
+      const started = await startIfDue(ctx, id);
+      // Ids and counts only (SEC-050).
+      if (started?.state === 'waiting') {
+        ctx.logger.info({ auctionId: id, approvedCount: started.approvedCount }, 'auction_start_deferred');
+      }
       await closeIfDue(ctx, id);
     } catch (err) {
       ctx.logger.error({ auctionId: id, errName: (err as Error).name }, 'sweeper failed on auction');

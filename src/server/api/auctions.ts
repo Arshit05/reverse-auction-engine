@@ -4,7 +4,7 @@ import type pg from 'pg';
 import { sellerVisibleState } from '../../shared/rules.ts';
 import { acceptRulesSchema, auctionInputSchema, emptyBodySchema, startTimeSchema, type AuctionData } from '../../shared/schemas.ts';
 import type {
-  ApprovalStatus, AuctionState, AuctionTerms, BuyerAuctionItem, Id, SellerHomeItem,
+  ApprovalStatus, AuctionState, AuctionTerms, BuyerAuctionItem, Id, SellerHomeItem, Visibility,
 } from '../../shared/types.ts';
 import { writeAudit } from '../audit.ts';
 import { requireAuctionAccess, requireAuth, requireRole } from '../auth/guards.ts';
@@ -13,21 +13,25 @@ import type { AppContext } from '../context.ts';
 import { withTransaction } from '../db.ts';
 import { CURRENT_TC_VERSION, termsDocument, termsHash } from '../terms.ts';
 import { iso, parseInput, sendError } from './http.ts';
-import { INVITED_SQL, REGISTERED_SQL, UNUSED_SQL } from './setup-db.ts';
+import { ELIGIBLE_SQL, INVITED_SQL, REGISTERED_SQL, UNUSED_SQL } from './setup-db.ts';
 
 export const MIN_INVITED_TO_PUBLISH = 3; // AR-14
 export const MAX_UNUSED_INVITES = 50; // SEC-089
 export const MAX_DRAFT_AUCTIONS = 10; // SEC-089
+export const MAX_OPEN_LISTED = 20; // SEC-104: Listed auctions per buyer in scheduled or waiting
+/** FR-78 / ARCH 16.5: a Listed auction must start more than this far ahead; requests close this long before. */
+export const LISTED_LEAD = '15 minutes';
 export const CAP_MESSAGES = {
   invite_cap: `You have ${MAX_UNUSED_INVITES} unused invite links. Revoke some or wait for them to be used or to expire, then try again.`,
   draft_cap: `You have ${MAX_DRAFT_AUCTIONS} draft auctions. Publish or cancel one before creating another.`,
+  listed_cap: `You have ${MAX_OPEN_LISTED} listed auctions waiting to start. Wait for one to start or cancel one, then try again.`,
 } as const;
 
 /** Serialises cap checks per buyer. NO KEY UPDATE: conflicts with itself but not with FK inserts. Locks last (after any auction lock). */
 export async function lockBuyer(db: Pick<pg.ClientBase, 'query'>, buyerId: Id): Promise<void> {
   await db.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [buyerId]);
 }
-const RULES_OPEN_STATES: readonly AuctionState[] = ['draft', 'scheduled', 'live'];
+const RULES_OPEN_STATES: readonly AuctionState[] = ['draft', 'scheduled', 'live', 'waiting'];
 
 interface TermsRow {
   id: Id; product: string; qty: number; unit: string; delivery_terms: string;
@@ -59,6 +63,29 @@ async function startIsFuture(db: Pick<pg.ClientBase, 'query'>, startAt: string):
 
 const auctionId = (req: Request) => String(req.params.id);
 
+type ListedDenial =
+  | { error: 'display_name_required' | 'listed_cap' }
+  | { error: 'invalid_input'; fields: Record<string, string> };
+
+/**
+ * Listed publish guards (ARCH 16.6, SEC-096, SEC-104). Runs under the auction lock; takes the buyer lock
+ * last (lock order) so the open-Listed count cannot be raced.
+ */
+async function listedPublishDenial(
+  client: Pick<pg.ClientBase, 'query'>, buyerId: Id, leadOk: boolean,
+): Promise<ListedDenial | null> {
+  const u = await client.query<{ display_name: string | null }>('SELECT display_name FROM users WHERE id = $1', [buyerId]);
+  if (!u.rows[0]?.display_name) return { error: 'display_name_required' };
+  if (!leadOk) return { error: 'invalid_input', fields: { startAt: 'start_too_soon' } };
+  await lockBuyer(client, buyerId);
+  const open = await client.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM auctions
+      WHERE buyer_id = $1 AND visibility = 'listed' AND state IN ('scheduled', 'waiting')`,
+    [buyerId],
+  );
+  return (open.rows[0]?.n ?? 0) >= MAX_OPEN_LISTED ? { error: 'listed_cap' } : null;
+}
+
 export function auctionsRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
@@ -66,32 +93,40 @@ export function auctionsRouter(ctx: AppContext): Router {
   router.get('/auctions', requireAuth, async (req, res) => {
     const user = currentUser(req)!;
     if (user.role === 'buyer') {
-      const r = await pool.query<TermsRow & { registered_count: number; unused_count: number; approved_count: number; pending_count: number }>(
-        `SELECT ${TERMS_COLUMNS},
+      const r = await pool.query<TermsRow & {
+        visibility: Visibility; registered_count: number; unused_count: number; approved_count: number;
+        pending_count: number; open_request_count: number;
+      }>(
+        `SELECT ${TERMS_COLUMNS}, a.visibility,
            (SELECT count(*)::int FROM invitations i WHERE i.auction_id = a.id AND ${REGISTERED_SQL}) AS registered_count,
            (SELECT count(*)::int FROM invitations i WHERE i.auction_id = a.id AND ${UNUSED_SQL}) AS unused_count,
            (SELECT count(*)::int FROM invitations i
-              JOIN seller_profiles p ON p.seller_id = i.seller_id AND p.buyer_id = a.buyer_id
-             WHERE i.auction_id = a.id AND p.status = 'approved') AS approved_count,
+              LEFT JOIN seller_profiles p ON p.seller_id = i.seller_id AND p.buyer_id = a.buyer_id
+             WHERE i.auction_id = a.id AND ${ELIGIBLE_SQL}) AS approved_count,
            (SELECT count(*)::int FROM invitations i
               JOIN seller_profiles p ON p.seller_id = i.seller_id AND p.buyer_id = a.buyer_id
-             WHERE i.auction_id = a.id AND p.status = 'pending') AS pending_count
+             WHERE i.auction_id = a.id AND p.status = 'pending' AND NOT ${ELIGIBLE_SQL}) AS pending_count,
+           (SELECT count(*)::int FROM join_requests r
+             WHERE r.auction_id = a.id AND r.status = 'requested') AS open_request_count
          FROM auctions a WHERE a.buyer_id = $1 ORDER BY a.created_at DESC`,
         [user.id],
       );
       const auctions: BuyerAuctionItem[] = r.rows.map((row) => ({
         ...auctionTerms(row),
+        visibility: row.visibility,
         invitedCount: row.registered_count + row.unused_count, // same rule as publish (INVITED_SQL)
         registeredCount: row.registered_count,
         unusedCount: row.unused_count,
         approvedCount: row.approved_count,
         pendingCount: row.pending_count, // buyer-only; never in seller types or payloads
+        openRequestCount: row.open_request_count, // buyer-only (SEC-095: never shown to sellers)
       }));
       return void res.json({ view: 'buyer', auctions });
     }
     // Seller: only published auctions they joined by invite (FR-19, FR-61).
     const r = await pool.query<TermsRow & { approval_status: ApprovalStatus | null; buyer_id: Id }>(
-      `SELECT ${TERMS_COLUMNS}, a.buyer_id, p.status AS approval_status
+      `SELECT ${TERMS_COLUMNS}, a.buyer_id,
+              CASE WHEN ${ELIGIBLE_SQL} THEN 'approved' ELSE p.status END AS approval_status
        FROM invitations i
        JOIN auctions a ON a.id = i.auction_id
        LEFT JOIN seller_profiles p ON p.seller_id = i.seller_id AND p.buyer_id = a.buyer_id
@@ -115,10 +150,10 @@ export function auctionsRouter(ctx: AppContext): Router {
       if ((drafts.rows[0]?.n ?? 0) >= MAX_DRAFT_AUCTIONS) return 'cap' as const;
       const r = await client.query<{ id: Id }>(
         `INSERT INTO auctions (buyer_id, product, qty, unit, delivery_terms, ceiling_paise, reserve_paise,
-           step_paise, start_at, duration_min, end_at, tc_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $9::timestamptz + make_interval(mins => $10::int), $11)
+           step_paise, start_at, duration_min, end_at, tc_version, visibility)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $9::timestamptz + make_interval(mins => $10::int), $11, $12)
          RETURNING id`,
-        [user.id, ...auctionValues(parsed.data), CURRENT_TC_VERSION],
+        [user.id, ...auctionValues(parsed.data), CURRENT_TC_VERSION, parsed.data.visibility ?? 'private'],
       );
       return r.rows[0]!.id;
     });
@@ -151,9 +186,10 @@ export function auctionsRouter(ctx: AppContext): Router {
       await client.query(
         `UPDATE auctions SET product = $2, qty = $3, unit = $4, delivery_terms = $5, ceiling_paise = $6,
            reserve_paise = $7, step_paise = $8, start_at = $9, duration_min = $10,
-           end_at = $9::timestamptz + make_interval(mins => $10::int)
+           end_at = $9::timestamptz + make_interval(mins => $10::int),
+           visibility = COALESCE($11, visibility)
          WHERE id = $1`,
-        [auctionId(req), ...auctionValues(parsed.data)],
+        [auctionId(req), ...auctionValues(parsed.data), parsed.data.visibility ?? null],
       );
       return 'ok' as const;
     });
@@ -167,11 +203,15 @@ export function auctionsRouter(ctx: AppContext): Router {
     if (!parsed.ok) return void res.status(400).json(parsed.error);
     const user = currentUser(req)!;
     const id = auctionId(req);
-    type Outcome = { error: null } | { error: 'conflict' | 'invalid_input'; fields?: Record<string, string> };
+    type Outcome =
+      | { error: null }
+      | { error: 'conflict' | 'invalid_input' | 'display_name_required' | 'listed_cap'; fields?: Record<string, string> };
     const outcome = await withTransaction(pool, async (client): Promise<Outcome> => {
-      const r = await client.query<{ state: AuctionState; future: boolean }>(
-        'SELECT state, start_at > clock_timestamp() AS future FROM auctions WHERE id = $1 FOR UPDATE',
-        [id],
+      const r = await client.query<{ state: AuctionState; visibility: Visibility; future: boolean; listed_lead: boolean }>(
+        `SELECT state, visibility, start_at > clock_timestamp() AS future,
+                start_at > clock_timestamp() + $2::interval AS listed_lead
+           FROM auctions WHERE id = $1 FOR UPDATE`,
+        [id, LISTED_LEAD],
       );
       const row = r.rows[0];
       if (row?.state !== 'draft') return { error: 'conflict' };
@@ -181,15 +221,21 @@ export function auctionsRouter(ctx: AppContext): Router {
         [id],
       );
       const invited = c.rows[0]?.n ?? 0;
-      if (invited < MIN_INVITED_TO_PUBLISH) {
+      if (row.visibility === 'listed') {
+        // Listed (ARCH 16.6): business name, > 15 min lead (DB clock), open-Listed cap; no invite minimum.
+        const denial = await listedPublishDenial(client, user.id, row.listed_lead);
+        if (denial) return denial;
+      } else if (invited < MIN_INVITED_TO_PUBLISH) {
         return { error: 'conflict', fields: { invites: 'too_few_invites' } };
       }
       await client.query(`UPDATE auctions SET state = 'scheduled', seq = seq + 1 WHERE id = $1`, [id]);
       await writeAudit(client, {
-        type: 'auction_published', auctionId: id, actorUserId: user.id, data: { invited }, ip: req.ip,
+        type: 'auction_published', auctionId: id, actorUserId: user.id, data: { invited, visibility: row.visibility },
+        ip: req.ip,
       });
       return { error: null };
     });
+    if (outcome.error === 'listed_cap') return sendError(res, 'listed_cap', undefined, CAP_MESSAGES.listed_cap);
     if (outcome.error) return sendError(res, outcome.error, outcome.fields);
     ctx.onCommit(id);
     res.status(204).end();

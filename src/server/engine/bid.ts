@@ -8,7 +8,8 @@ import type pg from 'pg';
 import { MAX_PAISE, MIN_PAISE, type Paise } from '../../shared/money.ts';
 import { applyExtension, nextValidBid, validateBid } from '../../shared/rules.ts';
 import { idSchema } from '../../shared/schemas.ts';
-import type { Actor, BidOutcome, BidRejectReason, Id, PlaceBid } from '../../shared/types.ts';
+import type { Actor, BidOutcome, BidRejectReason, Id, PlaceBid, Visibility } from '../../shared/types.ts';
+import { ELIGIBLE_SQL } from '../api/setup-db.ts';
 import { writeAudit } from '../audit.ts';
 import { withTransaction } from '../db.ts';
 
@@ -17,6 +18,7 @@ const UNIQUE_VIOLATION = '23505';
 interface LockedAuction {
   buyer_id: Id;
   state: string;
+  visibility: Visibility;
   ceiling_paise: string; // pg returns bigint as string
   step_paise: string;
   seq: string;
@@ -31,7 +33,7 @@ interface BidderView {
   before_end: boolean;
   l1_paise: string | null;
   invited: boolean;
-  approval: string | null;
+  eligible: boolean; // ELIGIBLE_SQL (ARCH 16.4a)
   rules_ok: boolean;
   own_best: string | null;
 }
@@ -90,13 +92,13 @@ async function readBidderView(client: pg.PoolClient, auctionId: Id, sellerId: Id
             t.now < a.end_at AS before_end,
             (SELECT b.amount_paise FROM bids b WHERE b.id = a.l1_bid_id) AS l1_paise,
             COALESCE(i.used_at IS NOT NULL, false) AS invited,
-            (SELECT sp.status FROM seller_profiles sp
-              WHERE sp.seller_id = $2 AND sp.buyer_id = a.buyer_id) AS approval,
+            COALESCE(${ELIGIBLE_SQL}, false) AS eligible,
             COALESCE(i.rules_accepted_at IS NOT NULL AND i.tc_version_accepted = a.tc_version, false) AS rules_ok,
-            p.best_paise AS own_best
+            pt.best_paise AS own_best
        FROM auctions a CROSS JOIN t
        LEFT JOIN invitations i ON i.auction_id = a.id AND i.seller_id = $2
-       LEFT JOIN participants p ON p.auction_id = a.id AND p.seller_id = $2
+       LEFT JOIN seller_profiles p ON p.seller_id = $2 AND p.buyer_id = a.buyer_id
+       LEFT JOIN participants pt ON pt.auction_id = a.id AND pt.seller_id = $2
       WHERE a.id = $1`,
     [auctionId, sellerId],
   );
@@ -105,14 +107,22 @@ async function readBidderView(client: pg.PoolClient, auctionId: Id, sellerId: Id
   return row;
 }
 
-/** AR-9, AR-10: access and timing, first failing check or null. */
-function checkEligibility(auction: LockedAuction, view: BidderView): BidRejectReason | null {
+/**
+ * AR-9, AR-10: access and timing, first failing check or null. A Scheduled Private auction past its
+ * start is promoted by the bid (lazy start); a Listed one never is: only the sweeper's start check may
+ * move it, so Scheduled Listed and Waiting answer `not_started` (FR-78, SEC-100).
+ */
+export function checkEligibility(
+  auction: Pick<LockedAuction, 'state' | 'visibility'>,
+  view: Pick<BidderView, 'invited' | 'eligible' | 'rules_ok' | 'started' | 'before_end'>,
+): BidRejectReason | null {
   if (!view.invited) return 'not_invited';
-  if (view.approval !== 'approved') return 'not_approved';
+  if (!view.eligible) return 'not_approved';
   if (!view.rules_ok) return 'rules_not_accepted';
   if (auction.state === 'cancelled') return 'cancelled';
-  if (auction.state === 'draft') return 'not_started';
+  if (auction.state === 'draft' || auction.state === 'waiting') return 'not_started';
   if (auction.state !== 'scheduled' && auction.state !== 'live') return 'ended';
+  if (auction.state === 'scheduled' && auction.visibility === 'listed') return 'not_started';
   if (!view.started) return 'not_started';
   if (!view.before_end) return 'ended';
   return null;
@@ -190,7 +200,7 @@ interface TxResult { outcome: BidOutcome; fresh: boolean }
 async function runBidTransaction(client: pg.PoolClient, actor: Actor, bid: BidInput): Promise<TxResult> {
   // 1. Lock first. Nothing is read before this, so every later read sees the previous holder's commit.
   const locked = await client.query<LockedAuction>(
-    `SELECT buyer_id, state, ceiling_paise, step_paise, seq, end_at, ext_count, tc_version
+    `SELECT buyer_id, state, visibility, ceiling_paise, step_paise, seq, end_at, ext_count, tc_version
        FROM auctions WHERE id = $1 FOR UPDATE`,
     [bid.auctionId],
   );

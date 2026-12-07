@@ -10,7 +10,7 @@ import { errorMessage } from '../setup/format.ts';
 import { errorCode, FormError, SignedIn } from '../setup/ui.tsx';
 import { createBidder, type BidResult } from './bidding.ts';
 import { AuctionFacts, ConnectionBanner, Ended, money, Stat, Summary } from './common.tsx';
-import { isOpen, rejectMessage, timeIST } from './format.ts';
+import { hasEnded, isOpen, rejectMessage, takesRulesAcceptance, timeIST } from './format.ts';
 import { RulesAndTerms, useTerms } from './terms.tsx';
 import { useRoom } from './useRoom.ts';
 
@@ -69,16 +69,21 @@ function Approved({ snapshot, live, sendBid, refresh }: {
 }) {
   const open = isOpen(snapshot.state);
   const terms = useTerms(snapshot.id);
-  const needsRules = open && !snapshot.rulesAccepted;
+  const needsRules = takesRulesAcceptance(snapshot.state) && !snapshot.rulesAccepted;
   return (
     <>
+      {snapshot.state === 'waiting' && (
+        <Notice tone="warning" role="status">
+          <p>Waiting for a new start time. The buyer will choose it. Bidding opens when the auction starts.</p>
+        </Notice>
+      )}
       <div className={needsRules ? 'live-layout live-layout--accept' : 'live-layout'}>
         {/* The bid form comes first in the page order, so it is first on a phone; wide screens put it beside the prices. */}
         {needsRules && <AcceptRules snapshot={snapshot} terms={terms} live={live} refresh={refresh} />}
         {/* Stays mounted after the close so the last bid's outcome remains visible. */}
         {snapshot.rulesAccepted && <BidPanel snapshot={snapshot} live={live} sendBid={sendBid} />}
         {open && <Prices snapshot={snapshot} />}
-        {!open && snapshot.state !== 'draft' && (
+        {hasEnded(snapshot.state) && (
           <section className="live-stats">
             <h2>Your final bid</h2>
             {snapshot.ownBestPaise === null ? (

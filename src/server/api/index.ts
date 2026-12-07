@@ -6,6 +6,9 @@ import { auctionsRouter } from './auctions.ts';
 import { authRouter } from './auth.ts';
 import { cancelRouter } from './cancel.ts';
 import { invitesRouter } from './invites.ts';
+import { joinRequestsRouter } from './join-requests.ts';
+import { listedRouter } from './listed.ts';
+import { notificationsRouter } from './notifications.ts';
 import { resultsRouter } from './results.ts';
 import { sellersRouter } from './sellers.ts';
 import { signupRouter } from './signup.ts';
@@ -20,6 +23,9 @@ const routers = [
   cancelRouter, // T07: cancel
   snapshotsRouter, // T08: snapshot, seller home
   resultsRouter, // T11: override, results, CSV
+  notificationsRouter, // L02: list, mark read
+  listedRouter, // L03: listings, business name, reschedule
+  joinRequestsRouter, // L03: join requests, owner list, approve, reject
 ];
 
 export function createApiRouter(ctx: AppContext): Router {

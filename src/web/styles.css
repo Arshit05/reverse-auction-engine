@@ -243,6 +243,109 @@ main {
   font-weight: 600;
 }
 
+/* Notification bell (FR-79). The panel hangs from the header's right edge so it fits at 390 px. */
+.site-header__inner {
+  position: relative;
+}
+
+.site-header .bell__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: var(--control-min);
+}
+
+.bell__icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bell__count {
+  background: var(--mark-dot);
+  color: var(--ink);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-2);
+  font-weight: 700;
+}
+
+.bell__panel {
+  position: absolute;
+  top: 100%;
+  right: var(--space-3);
+  z-index: 10;
+  width: min(24rem, calc(100% - 2 * var(--space-3)));
+  max-height: min(70vh, 28rem);
+  overflow-y: auto;
+  padding: var(--space-3);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+.bell__panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bell__title,
+.bell__empty {
+  margin: 0 0 var(--space-2);
+}
+
+.bell__title {
+  font-weight: 700;
+  font-size: var(--text-md);
+}
+
+.site-header .bell__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  margin: 0 0 var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  font-weight: 400;
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+  overflow-wrap: anywhere;
+}
+
+.site-header .bell__item--unread {
+  background: var(--tint);
+  font-weight: 600;
+}
+
+.site-header .bell__item:hover {
+  background: var(--neutral-bg);
+  color: var(--ink);
+  border-color: var(--control-border);
+}
+
+.site-header .bell__panel :focus-visible {
+  outline-color: var(--focus);
+}
+
+.bell__new {
+  color: var(--primary);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.bell__time {
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .site-footer {
   background: var(--brand);
   color: var(--on-brand-muted);
@@ -817,6 +920,11 @@ summary {
 .key-facts__note {
   font-weight: 400;
   display: block;
+}
+
+/* Wide enough for a 15-character GSTIN on one line; one column on a phone. */
+.join-request .key-facts {
+  grid-template-columns: repeat(auto-fit,minmax(11rem,1fr));
 }
 
 .auction-card {

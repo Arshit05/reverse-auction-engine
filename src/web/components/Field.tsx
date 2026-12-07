@@ -13,6 +13,7 @@ export function Field(props: {
   optional?: boolean;
   hint?: string;
   defaultValue?: string;
+  autoFocus?: boolean;
 }) {
   const { label, name, errors, multiline, optional, hint, ...input } = props;
   const message = new Map(Object.entries(errors)).get(name);

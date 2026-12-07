@@ -5,6 +5,7 @@
 import { checkOverride } from '../../shared/rules.ts';
 import { idSchema } from '../../shared/schemas.ts';
 import type { AuctionState, ErrorCode, Id, OverrideAward, OverrideDenial } from '../../shared/types.ts';
+import { ELIGIBLE_SQL } from '../api/setup-db.ts';
 import { writeAudit } from '../audit.ts';
 import { withTransaction } from '../db.ts';
 import { isValidReason } from './cancel.ts';
@@ -48,13 +49,13 @@ export const overrideAward: OverrideAward = async (deps, actor, auctionId, input
       [auction.current_award_id],
     )).rows[0];
 
-    // Target: approved by this buyer, holding an accepted invitation here, with its lowest bid.
+    // Target: an approved participant of this auction (ELIGIBLE_SQL, ARCH 16.4a), with its lowest bid.
     const target = (await client.query<TargetRow>(
-      `SELECT COALESCE(sp.status = 'approved', false) AS approved, p.best_bid_id, p.best_paise
+      `SELECT COALESCE(${ELIGIBLE_SQL}, false) AS approved, pt.best_bid_id, pt.best_paise
          FROM (SELECT 1) one
          LEFT JOIN invitations i ON i.auction_id = $1 AND i.seller_id = $2 AND i.used_at IS NOT NULL
-         LEFT JOIN seller_profiles sp ON sp.seller_id = i.seller_id AND sp.buyer_id = $3
-         LEFT JOIN participants p ON p.auction_id = $1 AND p.seller_id = i.seller_id`,
+         LEFT JOIN seller_profiles p ON p.seller_id = i.seller_id AND p.buyer_id = $3
+         LEFT JOIN participants pt ON pt.auction_id = $1 AND pt.seller_id = i.seller_id`,
       [auctionId, input.sellerId, auction.buyer_id],
     )).rows[0]!;
 

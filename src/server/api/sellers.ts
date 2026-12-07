@@ -17,12 +17,18 @@ export function sellersRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
 
-  // T24 (SEC-086d): the caller's own most recent details, to pre-fill a new invite. Nothing about other buyers.
+  // T24 (SEC-086d): the caller's own most recent details, to pre-fill a new invite or join request.
+  // Rev 9 (ARCH 16.6): the newer of the latest pair profile and the latest join request. Own data only.
   router.get('/profile/latest', requireRole('seller'), async (req, res) => {
     const user = currentUser(req)!;
     const r = await pool.query<{ company_name: string; gstin: string; contact_name: string; contact_phone: string }>(
-      `SELECT company_name, gstin, contact_name, contact_phone FROM seller_profiles
-       WHERE seller_id = $1 ORDER BY updated_at DESC LIMIT 1`,
+      `SELECT company_name, gstin, contact_name, contact_phone FROM (
+         (SELECT company_name, gstin, contact_name, contact_phone, updated_at AS at FROM seller_profiles
+           WHERE seller_id = $1 ORDER BY updated_at DESC LIMIT 1)
+         UNION ALL
+         (SELECT company_name, gstin, contact_name, contact_phone, created_at AS at FROM join_requests
+           WHERE seller_id = $1 ORDER BY created_at DESC LIMIT 1)
+       ) latest ORDER BY at DESC LIMIT 1`,
       [user.id],
     );
     const row = r.rows[0];
@@ -74,9 +80,11 @@ export function sellersRouter(ctx: AppContext): Router {
       const result = await withTransaction(pool, async (client) => {
         // Auction locks first (approve-while-live, SEC-041), then the profile.
         const touched = await lockSellerAuctions(client, buyer.id, sellerId.data, auctionId);
-        // Only this buyer's own invitees (SEC-012): an accepted invitation to this auction.
+        // Only this buyer's own invitees (SEC-012): an accepted invitation to this auction. A request
+        // invitation never reaches the pair decision (SEC-099): it is per auction only.
         const invited = await client.query(
-          'SELECT 1 FROM invitations WHERE auction_id = $1 AND seller_id = $2 AND used_at IS NOT NULL',
+          `SELECT 1 FROM invitations WHERE auction_id = $1 AND seller_id = $2 AND used_at IS NOT NULL
+             AND kind <> 'request'`,
           [auctionId, sellerId.data],
         );
         const p = await client.query<{ status: string }>(

@@ -6,18 +6,27 @@
 import type pg from 'pg';
 import { rules } from '../../shared/rules.ts';
 import { idSchema } from '../../shared/schemas.ts';
-import type { AuctionState, CloseIfDue, Id, StartIfDue } from '../../shared/types.ts';
+import type {
+  AuctionState, CloseIfDue, Id, StartIfDue, StartOutcome, UserNotification, Visibility,
+} from '../../shared/types.ts';
+import { countEligible } from '../api/setup-db.ts';
 import { writeAudit } from '../audit.ts';
 import { withTransaction } from '../db.ts';
+import { addNotifications, dedupeKeys } from '../notifications.ts';
 
 export const OVERRIDE_WINDOW = '24 hours'; // PRD 3.4 rule 1, from the actual close time
+/** FR-78: a Listed auction goes Live only with at least this many approved participants. */
+export const MIN_LISTED_PARTICIPANTS = 2;
 
 interface LockedAuction {
+  buyer_id: Id;
+  product: string;
   state: AuctionState;
+  visibility: Visibility;
   reserve_paise: string | null;
   tc_version: string;
 }
-interface ClockRow { now: string; started: boolean; ended: boolean }
+interface ClockRow { now: string; start_at: Date; started: boolean; ended: boolean }
 interface BestRow { seller_id: Id; best_bid_id: Id; best_paise: string; bid_count: string; participant_count: string }
 
 /** Locks the auction row, then reads the DB clock. Null if the auction does not exist. */
@@ -26,7 +35,7 @@ async function lockWithClock(
   auctionId: Id,
 ): Promise<(LockedAuction & ClockRow) | null> {
   const locked = await client.query<LockedAuction>(
-    'SELECT state, reserve_paise, tc_version FROM auctions WHERE id = $1 FOR UPDATE',
+    'SELECT buyer_id, product, state, visibility, reserve_paise, tc_version FROM auctions WHERE id = $1 FOR UPDATE',
     [auctionId],
   );
   const auction = locked.rows[0];
@@ -34,23 +43,80 @@ async function lockWithClock(
   // Read after the lock so a bid or cancel that committed first is seen (AR-10).
   // `now` stays text so it round-trips to timestamptz without losing microseconds.
   const clock = await client.query<ClockRow>(
-    `SELECT c.now::text AS now, a.start_at <= c.now AS started, a.end_at <= c.now AS ended
+    `SELECT c.now::text AS now, a.start_at, a.start_at <= c.now AS started,
+            a.end_at <= c.now AS ended
        FROM auctions a, (SELECT clock_timestamp() AS now) c WHERE a.id = $1`,
     [auctionId],
   );
   return { ...auction, ...clock.rows[0]! };
 }
 
-/** Scheduled -> Live once the DB clock reaches start_at. */
+/** FR-78: the state a due Scheduled auction moves to. Private always goes Live. */
+export function startState(visibility: Visibility, approvedCount: number): 'live' | 'waiting' {
+  return visibility === 'private' || approvedCount >= MIN_LISTED_PARTICIPANTS ? 'live' : 'waiting';
+}
+
+interface ListedStart { approvedCount: number; state: 'live' | 'waiting'; pushes: UserNotification[] }
+
+/**
+ * Listed start (ARCH 16.5): Live with >= 2 approved (open requests lapse), else Waiting. Under the row lock.
+ * Notifications are written in this transaction and returned for the push after commit (ARCH 16.7).
+ */
+async function startListed(
+  client: pg.PoolClient, auctionId: Id, auction: LockedAuction & ClockRow,
+): Promise<ListedStart> {
+  const approvedCount = await countEligible(client, auctionId);
+  const next = startState(auction.visibility, approvedCount);
+  await client.query('UPDATE auctions SET state = $2, seq = seq + 1 WHERE id = $1', [auctionId, next]);
+  if (next === 'waiting') {
+    await writeAudit(client, {
+      type: 'auction_start_deferred', auctionId, actorUserId: null,
+      data: { approvedCount, startAt: auction.start_at.toISOString() },
+    });
+    const pushes = await addNotifications(client, [{
+      userId: auction.buyer_id, type: 'auction_waiting', auctionId, params: { product: auction.product },
+      dedupeKey: dedupeKeys.waiting(auctionId, auction.start_at),
+    }]);
+    return { approvedCount, state: next, pushes };
+  }
+  // Decisions close at the start: open requests lapse (system decision, decided_by NULL).
+  const lapsed = await client.query<{ id: Id; seller_id: Id }>(
+    `UPDATE join_requests SET status = 'lapsed', decided_at = $2::timestamptz
+      WHERE auction_id = $1 AND status = 'requested' RETURNING id, seller_id`,
+    [auctionId, auction.now],
+  );
+  await writeAudit(client, { type: 'auction_started', auctionId, actorUserId: null, data: { approvedCount } });
+  if (lapsed.rows.length > 0) {
+    await writeAudit(client, {
+      type: 'join_requests_lapsed', auctionId, actorUserId: null,
+      data: { requestIds: lapsed.rows.map((r) => r.id) },
+    });
+  }
+  const pushes = await addNotifications(client, lapsed.rows.map((r) => ({
+    userId: r.seller_id, type: 'join_request_lapsed' as const, auctionId, params: { product: auction.product },
+    dedupeKey: dedupeKeys.requestOut(r.id),
+  })));
+  return { approvedCount, state: next, pushes };
+}
+
+/**
+ * Scheduled -> Live once the DB clock reaches start_at; for a Listed auction Live or Waiting by the
+ * approved count (FR-78). The only place a Listed auction leaves Scheduled (SEC-100).
+ */
 export const startIfDue: StartIfDue = async (deps, auctionId) => {
-  if (!idSchema.safeParse(auctionId).success) return;
-  const started = await withTransaction(deps.pool, async (client) => {
+  if (!idSchema.safeParse(auctionId).success) return null;
+  const started = await withTransaction(deps.pool, async (client): Promise<ListedStart | 'private' | null> => {
     const auction = await lockWithClock(client, auctionId);
-    if (!auction || auction.state !== 'scheduled' || !auction.started) return false;
+    if (!auction || auction.state !== 'scheduled' || !auction.started) return null;
+    if (auction.visibility === 'listed') return startListed(client, auctionId, auction);
     await client.query(`UPDATE auctions SET state = 'live', seq = seq + 1 WHERE id = $1`, [auctionId]);
-    return true;
+    return 'private';
   });
-  if (started) deps.onCommit(auctionId);
+  if (!started) return null;
+  deps.onCommit(auctionId);
+  if (started === 'private') return { state: 'live', approvedCount: null } satisfies StartOutcome;
+  deps.notify?.(started.pushes);
+  return { state: started.state, approvedCount: started.approvedCount };
 };
 
 /**

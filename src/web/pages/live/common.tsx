@@ -112,7 +112,7 @@ export function AuctionFacts({ snapshot }: { snapshot: Snapshot }) {
 }
 
 export function Ended({ snapshot, role }: { snapshot: Snapshot; role: 'buyer' | 'seller' }) {
-  if (isOpen(snapshot.state) || snapshot.state === 'draft') return null;
+  if (isOpen(snapshot.state) || snapshot.state === 'draft' || snapshot.state === 'waiting') return null;
   return (
     <Notice role="status">
       <p>

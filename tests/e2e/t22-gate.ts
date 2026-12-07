@@ -315,6 +315,7 @@ async function main() {
     await waitText(bp, 'T22 Invite Lab');
     ic = card(bp, 'T22 Invite Lab');
     await ic.locator('summary').click();
+    await ic.locator('tbody tr').first().waitFor(); // the list is fetched when the panel is first opened
     rs = await rows();
     const delta = rs.find((r) => r[0] === 'Delta Co');
     const deltaRowButtons = await ic.locator('tbody tr', { hasText: 'Delta Co' }).getByRole('button', { name: 'Revoke' }).count();

@@ -107,6 +107,8 @@ Needs `.env` and the migration done, and the dev server running (`npm run dev`) 
 11. **Override.** For 24 hours after close, the buyer may pick a different bidder once, with a written reason of at least 10 characters, after a confirmation. The result page shows the original award and the change.
 12. **CSV.** The buyer's result page has "Download bid and award history (CSV)" (`/api/auctions/<id>/export.csv`). It lists every bid and award.
 
+**Listed auction (sellers ask to join).** `npm run demo:cycle -- --listed --start-in 25` creates a draft listed auction with nobody invited. A listed auction must start more than 15 minutes ahead, and join requests close 15 minutes before the start, so 25 leaves 10 minutes to publish and request. At least 2 approved sellers are needed, or it waits for a new start time.
+
 ## The rules, in plain language
 
 - The price goes down. No bid may be above the ceiling price. Prices are per unit, delivered, excluding tax.

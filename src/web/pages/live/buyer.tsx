@@ -3,14 +3,15 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { formatINR } from '../../../shared/money.ts';
 import { cancelSchema, rejectSellerSchema } from '../../../shared/schemas.ts';
-import type { BuyerSellerRow, BuyerSnapshot } from '../../../shared/types.ts';
+import type { AuctionList, BuyerSellerRow, BuyerSnapshot } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
 import { Button } from '../../components/Button.tsx';
 import { Notice } from '../../components/Notice.tsx';
 import { errorMessage } from '../setup/format.ts';
-import { errorCode, FormError, SignedIn } from '../setup/ui.tsx';
+import { RequestsPanel, WaitingBanner } from '../setup/listed.tsx';
+import { errorCode, FormError, SignedIn, useLoad } from '../setup/ui.tsx';
 import { AuctionFacts, ConnectionBanner, Ended, money, Stat, Summary } from './common.tsx';
-import { isOpen } from './format.ts';
+import { allBidText, isOpen } from './format.ts';
 import { useRoom } from './useRoom.ts';
 
 const REASON_HINT = 'Write a reason of 10 to 500 characters.';
@@ -30,6 +31,10 @@ export function BuyerRoom() {
 function Room({ auctionId }: { auctionId: string }) {
   const room = useRoom(auctionId);
   const snapshot = room.snapshot?.view === 'buyer' ? room.snapshot : null;
+  // Snapshots do not carry visibility; it is fixed after publish, so the list is read once.
+  const list = useLoad<AuctionList>('/auctions');
+  const listed =
+    list.data?.view === 'buyer' && list.data.auctions.some((a) => a.id === auctionId && a.visibility === 'listed');
   return (
     <>
       <ConnectionBanner room={room} />
@@ -37,10 +42,20 @@ function Room({ auctionId }: { auctionId: string }) {
         <>
           <Summary snapshot={snapshot} offset={room.clockOffsetMs} />
           <Ended snapshot={snapshot} role="buyer" />
+          {snapshot.state === 'waiting' && <WaitingBanner auctionId={snapshot.id} onDone={room.refresh} />}
+          {listed && (
+            <RequestsPanel
+              auctionId={snapshot.id}
+              state={snapshot.state}
+              approvedCount={snapshot.approvedCount}
+              live={room.live}
+              onDecided={room.refresh}
+            />
+          )}
           <Prices snapshot={snapshot} />
-          <Sellers snapshot={snapshot} live={room.live} refresh={room.refresh} />
+          <Sellers snapshot={snapshot} listed={listed} live={room.live} refresh={room.refresh} />
           <AuctionFacts snapshot={snapshot} />
-          {(isOpen(snapshot.state) || snapshot.state === 'draft') && (
+          {(isOpen(snapshot.state) || snapshot.state === 'draft' || snapshot.state === 'waiting') && (
             <Cancel auctionId={snapshot.id} live={room.live} refresh={room.refresh} />
           )}
         </>
@@ -102,7 +117,7 @@ const statusLabels = new Map<BuyerSellerRow['status'], string>([
   ['rejected', 'Rejected'],
 ]);
 
-function Sellers({ snapshot, live, refresh }: { snapshot: BuyerSnapshot } & Actions) {
+function Sellers({ snapshot, listed, live, refresh }: { snapshot: BuyerSnapshot; listed: boolean } & Actions) {
   const joined = snapshot.sellers.filter((s) => s.sellerId !== null);
   const ranked = joined.filter((s) => s.rank !== null).sort((a, b) => a.rank! - b.rank!);
   const approvals = joined.filter((s) => s.status !== 'approved');
@@ -130,7 +145,10 @@ function Sellers({ snapshot, live, refresh }: { snapshot: BuyerSnapshot } & Acti
               {ranked.map((s) => (
                 <tr key={s.invitationId} className={s.rank === 1 ? 'row--lead' : undefined}>
                   <td>{s.rank}</td>
-                  <td>{s.companyName}</td>
+                  <td>
+                    {s.companyName}
+                    {s.viaRequest && <span className="hint"> Approved (request)</span>}
+                  </td>
                   <td>{money(s.bestPaise)}</td>
                   <td>
                     {s.contactName}, {s.contactPhone}, {s.email}
@@ -143,12 +161,12 @@ function Sellers({ snapshot, live, refresh }: { snapshot: BuyerSnapshot } & Acti
         )}
         <h3>Not bid yet</h3>
         {noBid.length === 0 && notJoined === 0 ? (
-          <p>Everyone invited has bid.</p>
+          <p>{allBidText(joined.length, listed)}</p>
         ) : (
           <ul>
             {noBid.map((s) => (
               <li key={s.invitationId}>
-                {s.companyName} ({statusLabels.get(s.status)})
+                {s.companyName} ({s.viaRequest ? 'Approved (request)' : statusLabels.get(s.status)})
               </li>
             ))}
             {notJoined > 0 && <li>Invited, not joined: {notJoined}</li>}
@@ -158,9 +176,14 @@ function Sellers({ snapshot, live, refresh }: { snapshot: BuyerSnapshot } & Acti
       <section>
         <h2>Supplier approvals</h2>
         <p>Approved: {snapshot.approvedCount}</p>
-        {open && snapshot.approvedCount < 3 && (
+        {!listed && open && snapshot.approvedCount < 3 && (
           <Notice tone="warning" role="status">
             <p>Warning: fewer than 3 approved sellers.</p>
+          </Notice>
+        )}
+        {listed && snapshot.state === 'scheduled' && snapshot.approvedCount < 2 && (
+          <Notice tone="warning" role="status">
+            <p>At least 2 approved sellers are needed by the start time.</p>
           </Notice>
         )}
         <p className="hint">GSTIN is checked for format only. Check each supplier yourself. Approval cannot be revoked.</p>

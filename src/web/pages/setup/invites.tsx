@@ -19,7 +19,10 @@ interface Props {
 
 export function InvitePanel({ auctionId, open, registeredCount, unusedCount, onChange }: Props) {
   const base = `/auctions/${encodeURIComponent(auctionId)}/invites`;
-  const list = useLoad<InviteList>(base);
+  // Fetched when the panel is first opened: one hidden list per auction card on every page load would use up
+  // the buyer's API calls (SEC-046). Until then the summary shows the counts from the auction list.
+  const [opened, setOpened] = useState(false);
+  const list = useLoad<InviteList>(base, opened);
   const [links, setLinks] = useState<InviteLink[]>([]);
   const [label, setLabel] = useState('');
   const [error, setError] = useState('');
@@ -62,7 +65,7 @@ export function InvitePanel({ auctionId, open, registeredCount, unusedCount, onC
   const unused = rows ? rows.filter((i) => i.status === 'unused').length : unusedCount;
   const labelId = `invite-label-${auctionId}`;
   return (
-    <details>
+    <details onToggle={(event) => event.currentTarget.open && setOpened(true)}>
       <summary>Invite links: {inviteCountsText(registered, unused)}</summary>
       {open && (
         <div className="field">

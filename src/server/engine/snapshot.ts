@@ -9,6 +9,7 @@ import type {
   ApprovalStatus, AuctionState, BuyerSellerRow, BuyerSnapshot, FeedEntry, GetSnapshot, Id, Role,
   SellerRestrictedSnapshot, SellerSnapshot, Snapshot,
 } from '../../shared/types.ts';
+import { detailSql, ELIGIBLE_SQL, viaRequestSql } from '../api/setup-db.ts';
 
 export const FEED_SIZE = 20;
 /** Live price data (L1, gap, next valid, feed) is shown to sellers only while bidding is possible. */
@@ -41,7 +42,11 @@ interface InvitationRow {
   accepted: boolean;
   active: boolean; // accepted, or the link is still valid
   rules_ok: boolean;
-  status: ApprovalStatus | null;
+  // Both come from SQL (ELIGIBLE_SQL, ARCH 16.4a). Optional only for hand-built rows, which then
+  // follow the invite-path rule that ELIGIBLE_SQL reduces to for link invitations.
+  via_request?: boolean; // approved through a join request for this auction
+  eligible?: boolean;
+  status: ApprovalStatus | null; // the buyer-seller pair status (invite path)
   reject_reason: string | null;
   company_name: string | null;
   gstin: string | null;
@@ -65,6 +70,12 @@ type Db = Pick<pg.ClientBase, 'query'>;
 const num = (value: string): number => Number(value); // bigint columns are <= 10^13: safe integers
 const numOrNull = (value: string | null): number | null => (value === null ? null : Number(value));
 
+/** Participation status for this auction: eligible means approved; otherwise the pair status (ARCH 16.4a). */
+export function participantStatus(i: Pick<InvitationRow, 'eligible' | 'status'>): ApprovalStatus {
+  if (i.eligible ?? i.status === 'approved') return 'approved';
+  return i.status === 'rejected' ? 'rejected' : 'pending';
+}
+
 async function readAll(db: Db, auctionId: Id): Promise<AuctionData | null> {
   const a = await db.query<AuctionRow>(
     `SELECT a.id, a.buyer_id, a.product, a.qty, a.unit, a.delivery_terms, a.state, a.start_at, a.end_at,
@@ -80,10 +91,17 @@ async function readAll(db: Db, auctionId: Id): Promise<AuctionData | null> {
     `SELECT i.id AS invitation_id, i.seller_id, i.used_at IS NOT NULL AS accepted,
             (i.used_at IS NOT NULL OR (i.revoked_at IS NULL AND i.expires_at > clock_timestamp())) AS active,
             COALESCE(i.rules_accepted_at IS NOT NULL AND i.tc_version_accepted = a.tc_version, false) AS rules_ok,
-            p.status, p.reject_reason, p.company_name, p.gstin, p.contact_name, p.contact_phone, u.email
+            ${viaRequestSql()} AS via_request,
+            COALESCE(${ELIGIBLE_SQL}, false) AS eligible,
+            p.status, p.reject_reason,
+            -- Approved on a request: the details on that request, not an unapproved pair's (SEC-098).
+            ${detailSql('company_name')} AS company_name, ${detailSql('gstin')} AS gstin,
+            ${detailSql('contact_name')} AS contact_name, ${detailSql('contact_phone')} AS contact_phone,
+            u.email
        FROM invitations i
        JOIN auctions a ON a.id = i.auction_id
        LEFT JOIN seller_profiles p ON p.seller_id = i.seller_id AND p.buyer_id = a.buyer_id
+       LEFT JOIN join_requests r ON r.auction_id = i.auction_id AND r.seller_id = i.seller_id AND r.status = 'approved'
        LEFT JOIN users u ON u.id = i.seller_id
       WHERE i.auction_id = $1
       ORDER BY i.created_at, i.id`,
@@ -158,7 +176,7 @@ export function buyerSnapshot(data: AuctionData): BuyerSnapshot {
       if (!i.accepted || i.seller_id === null) {
         return {
           invitationId: i.invitation_id, sellerId: null, companyName: null, gstin: null, contactName: null,
-          contactPhone: null, email: null, status: 'invited', bestPaise: null, rank: null,
+          contactPhone: null, email: null, status: 'invited', viaRequest: false, bestPaise: null, rank: null,
         };
       }
       const standing = data.standings.find((s) => s.sellerId === i.seller_id);
@@ -170,7 +188,8 @@ export function buyerSnapshot(data: AuctionData): BuyerSnapshot {
         contactName: i.contact_name,
         contactPhone: i.contact_phone,
         email: i.email,
-        status: i.status ?? 'pending',
+        status: participantStatus(i),
+        viaRequest: i.via_request === true,
         bestPaise: standing?.bestPaise ?? null,
         rank: standing?.rank ?? null,
       };
@@ -199,7 +218,7 @@ export function sellerSnapshot(data: AuctionData, sellerId: Id): SellerSnapshot 
   if (a.state === 'draft') return null;
   const own = data.invitations.find((i) => i.accepted && i.seller_id === sellerId);
   if (!own) return null;
-  const status = own.status ?? 'pending';
+  const status = participantStatus(own);
   if (status !== 'approved') {
     return {
       ...base(data),

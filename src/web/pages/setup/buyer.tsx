@@ -1,4 +1,4 @@
-// Buyer list, invite links, publish and create form (FR-02, FR-04, FR-05, FR-18m).
+// Buyer list, invite links, publish and create form (FR-02, FR-04, FR-05, FR-18m, FR-73).
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { formatINR, parsePaise } from '../../../shared/money.ts';
@@ -10,6 +10,8 @@ import { Badge, stateTone } from '../../components/Badge.tsx';
 import { Button, ButtonLink } from '../../components/Button.tsx';
 import { Card } from '../../components/Card.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
+import { ChoiceCards } from '../../components/Field.tsx';
+import { useNotificationSignal } from '../../components/Notifications.tsx';
 import { Notice } from '../../components/Notice.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { Loading } from '../../components/States.tsx';
@@ -18,7 +20,9 @@ import {
   type FieldErrors,
 } from './format.ts';
 import { InvitePanel } from './invites.tsx';
-import { caughtMessage, Field, FormError, formValues, SignedIn, useLoad, useSubmit } from './ui.tsx';
+import { LISTED_START_RULE, requestCountText } from './listed-format.ts';
+import { BusinessNameForm, WaitingBanner } from './listed.tsx';
+import { caughtMessage, errorCode, Field, FormError, formValues, SignedIn, useLoad, useOnChange, useSubmit } from './ui.tsx';
 
 export function BuyerHome() {
   return (
@@ -31,6 +35,9 @@ export function BuyerHome() {
 function BuyerList() {
   const { data, error, reload } = useLoad<AuctionList>('/auctions');
   const auctions = data?.view === 'buyer' ? data.auctions : null;
+  // A new request or a missed start changes the counts and banners shown here.
+  const notified = useNotificationSignal();
+  useOnChange(notified, reload);
   return (
     <>
       <PageHeader
@@ -61,10 +68,12 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
   const [confirming, setConfirming] = useState(false);
   const [changing, setChanging] = useState(false);
   const [startErrors, setStartErrors] = useState<FieldErrors>({});
+  const [naming, setNaming] = useState(false);
+  const listed = auction.visibility === 'listed';
   const startName = `startAt-${auction.id}`;
   const base = `/auctions/${encodeURIComponent(auction.id)}`;
   const path = auctionPath('buyer', auction.id, auction.state);
-  const open = ['draft', 'scheduled', 'live'].includes(auction.state);
+  const open = ['draft', 'scheduled', 'live', 'waiting'].includes(auction.state);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -74,6 +83,8 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
       setConfirming(false);
       await reload();
     } catch (e) {
+      // A listed publish without a business name asks for it here (FR-74).
+      if (errorCode(e) === 'display_name_required') return setNaming(true);
       // Field errors (for example start_in_past) have no input on this card, so show their text here.
       setError((e instanceof ApiRequestError && publishErrorMessage(e.body)) || caughtMessage(e));
     } finally {
@@ -111,17 +122,42 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
 
   const badges = (
     <>
+      {listed && <Badge tone="info">Listed</Badge>}
+      {auction.openRequestCount > 0 && ['scheduled', 'waiting'].includes(auction.state) && (
+        <Badge tone="warning">{requestCountText(auction.openRequestCount)}</Badge>
+      )}
       {auction.state !== 'draft' && auction.pendingCount > 0 && (
         <Badge tone="warning">{auction.pendingCount} waiting for approval</Badge>
       )}
       <Badge tone={stateTone(auction.state)}>{stateLabel(auction.state)}</Badge>
     </>
   );
-  const lowApproved = open && auction.approvedCount < 3;
+  const lowApproved = !listed && open && auction.approvedCount < 3;
   const explain = auction.state === 'draft' && auction.invitedCount >= 3 && auction.approvedCount < 3;
   const notices = (
     <>
-      {auction.state === 'draft' && <p className="hint">You can approve suppliers after publishing.</p>}
+      {auction.state === 'draft' && !listed && <p className="hint">You can approve suppliers after publishing.</p>}
+      {listed && auction.state === 'draft' && (
+        <p className="hint">
+          Publishing shows a summary to all registered sellers. {LISTED_START_RULE} Invite links are optional.
+        </p>
+      )}
+      {listed && auction.state === 'scheduled' && auction.approvedCount < 2 && (
+        <Notice tone="warning">
+          <p>At least 2 approved sellers are needed by the start time, or the auction will wait for a new time.</p>
+        </Notice>
+      )}
+      {auction.state === 'waiting' && <WaitingBanner auctionId={auction.id} onDone={() => void reload()} />}
+      {naming && (
+        <BusinessNameForm
+          auctionId={auction.id}
+          onSaved={() => {
+            setNaming(false);
+            void publish();
+          }}
+          onCancel={() => setNaming(false)}
+        />
+      )}
       {lowApproved && (
         <Notice tone="warning">
           <p>Warning: fewer than 3 approved sellers.</p>
@@ -133,7 +169,7 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
           )}
         </Notice>
       )}
-      {auction.state === 'draft' && auction.invitedCount < 3 && (
+      {!listed && auction.state === 'draft' && auction.invitedCount < 3 && (
         <p className="hint">Invite at least 3 sellers to publish.</p>
       )}
       {changing && (
@@ -143,7 +179,7 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
               label="New start time (IST)"
               name={startName}
               type="datetime-local"
-              hint="Indian time. Must be in the future. The end time moves with it; the duration stays the same."
+              hint={`Indian time. ${listed ? LISTED_START_RULE : 'Must be in the future.'} The end time moves with it; the duration stays the same.`}
               errors={startErrors}
             />
             <div className="actions">
@@ -183,8 +219,8 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
       {auction.state === 'draft' && (
         <Button
           type="button"
-          disabled={busy || auction.invitedCount < 3}
-          onClick={() => (auction.approvedCount < 3 ? setConfirming(true) : void publish())}
+          disabled={busy || naming || (!listed && auction.invitedCount < 3)}
+          onClick={() => (!listed && auction.approvedCount < 3 ? setConfirming(true) : void publish())}
         >
           Publish
         </Button>
@@ -210,7 +246,7 @@ function BuyerAuction({ auction, reload }: { auction: BuyerAuctionItem; reload: 
         { label: 'Quantity', value: `${auction.qty} ${auction.unit}` },
         { label: 'Starts', value: formatIST(auction.startAt) },
         { label: 'Ends', value: formatIST(auction.endAt) },
-        { label: 'Invited', value: auction.invitedCount, note: 'joined, or link not yet used' },
+        { label: listed ? 'Joined or invited' : 'Invited', value: auction.invitedCount, note: 'joined, or link not yet used' },
         { label: 'Approved', value: auction.approvedCount },
       ]}
       notices={notices}
@@ -238,6 +274,7 @@ export function CreateAuction() {
   const navigate = useNavigate();
   const form = useSubmit();
   const [amounts, setAmounts] = useState({ ceiling: '', reserve: '', step: '' });
+  const [listed, setListed] = useState(false);
 
   return (
     <SignedIn role="buyer">
@@ -255,6 +292,7 @@ export function CreateAuction() {
         noValidate
         onChange={(event) => {
           const data = new FormData(event.currentTarget);
+          setListed(data.get('visibility') === 'listed');
           setAmounts({
             ceiling: String(data.get('ceiling')),
             reserve: String(data.get('reserve')),
@@ -273,6 +311,7 @@ export function CreateAuction() {
             step: value('step').trim(),
             startAt: istInputToIso(value('startAt')),
             durationMin: Number(value('durationMin')),
+            visibility: value('visibility'),
           };
           void form.submit(auctionInputSchema, input, async () => {
             await api('POST', '/auctions', input);
@@ -280,6 +319,32 @@ export function CreateAuction() {
           });
         }}
       >
+        <ChoiceCards
+          legend="Who can take part?"
+          name="visibility"
+          defaultValue="private"
+          errors={form.fields}
+          choices={[
+            { value: 'private', title: 'Private', description: 'Only sellers you invite by link. Invite at least 3 to publish.' },
+            {
+              value: 'listed',
+              title: 'Listed',
+              description: 'Registered sellers can find it and ask to join. Must start more than 15 minutes from now.',
+            },
+          ]}
+        />
+        {listed && (
+          <Notice tone="info" role="note" aria-label="What sellers can see">
+            <p>
+              Every registered seller can see your business name, the product, quantity, unit, start time and duration.
+              Prices and delivery terms are not in the list.
+            </p>
+            <p>
+              You approve each request. Requests close 15 minutes before the start, and at least 2 approved sellers are
+              needed to start. You cannot change this choice after publishing.
+            </p>
+          </Notice>
+        )}
         <Field label="Product" name="product" maxLength={200} errors={form.fields} />
         <Field label="Quantity" name="qty" inputMode="numeric" errors={form.fields} />
         <Field label="Unit (for example kg)" name="unit" maxLength={30} errors={form.fields} />
@@ -313,7 +378,11 @@ export function CreateAuction() {
           label="Start (IST)"
           name="startAt"
           type="datetime-local"
-          hint="Indian time. Must be in the future. Bidding opens at this time."
+          hint={
+            listed
+              ? `Indian time. ${LISTED_START_RULE} Allow extra time for sellers to ask and for you to approve.`
+              : 'Indian time. Must be in the future. Bidding opens at this time.'
+          }
           errors={form.fields}
         />
         <Field
@@ -327,7 +396,11 @@ export function CreateAuction() {
         <div className="actions">
           <Button disabled={form.busy}>Save draft</Button>
         </div>
-        <p className="hint">After saving, create invite links from the auction list, then publish.</p>
+        <p className="hint">
+          {listed
+            ? 'After saving, publish from the auction list. You can also create invite links there.'
+            : 'After saving, create invite links from the auction list, then publish.'}
+        </p>
       </form>
       </Card>
     </SignedIn>

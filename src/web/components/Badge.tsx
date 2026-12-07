@@ -12,6 +12,7 @@ const stateTones = new Map<AuctionState | SellerAuctionState, Tone>([
   ['draft', 'neutral'],
   ['scheduled', 'info'],
   ['live', 'success'],
+  ['waiting', 'warning'],
   ['closed', 'neutral'],
   ['awarded', 'success'],
   ['cancelled', 'danger'],

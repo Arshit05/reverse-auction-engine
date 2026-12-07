@@ -11,3 +11,8 @@ export function navFor(role: Role): NavItem[] {
   }
   return [{ to: '/seller', label: 'My auctions' }];
 }
+
+/** Pages for someone who is not signed in: the header account (and the bell) is forgotten there. */
+export function isSignedOutPage(pathname: string): boolean {
+  return /^\/(login|signup|invite)(\/|$)/i.test(pathname);
+}

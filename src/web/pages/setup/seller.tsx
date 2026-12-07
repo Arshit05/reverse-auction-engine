@@ -1,14 +1,17 @@
-// Seller home (FR-61).
+// Seller home (FR-61, FR-75, FR-76).
+import { useCallback } from 'react';
 import type { ApprovalStatus, AuctionList } from '../../../shared/types.ts';
 import { AuctionCard } from '../../components/AuctionCard.tsx';
 import { approvalTone, Badge, stateTone } from '../../components/Badge.tsx';
 import { ButtonLink } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
+import { useNotificationSignal } from '../../components/Notifications.tsx';
 import { Notice } from '../../components/Notice.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { Loading } from '../../components/States.tsx';
 import { auctionPath, formatIST, stateLabel } from './format.ts';
-import { FormError, SignedIn, useLoad } from './ui.tsx';
+import { SellerListed } from './seller-listed.tsx';
+import { FormError, SignedIn, useLoad, useOnChange } from './ui.tsx';
 
 const approvalLabels = new Map<ApprovalStatus, string>([
   ['pending', 'Pending'],
@@ -25,19 +28,23 @@ export function SellerHome() {
 }
 
 function SellerList() {
-  const { data, error } = useLoad<AuctionList>('/auctions');
+  const { data, error, reload } = useLoad<AuctionList>('/auctions');
   const auctions = data?.view === 'seller' ? data.auctions : null;
+  const notified = useNotificationSignal();
+  useOnChange(notified, reload);
+  const refresh = useCallback(() => void reload(), [reload]);
   return (
     <>
-      <PageHeader title="My invitations" description="Auctions you have been invited to, and where each one stands." />
+      <PageHeader title="My invitations" description="Your auctions, and listed auctions you can ask to join." />
       <FormError message={error} />
       {!data && !error && <Loading />}
       {auctions?.length === 0 && (
         <EmptyState title="Waiting for your first invitation">
           <p>
-            You have no invitations yet. To bid, a buyer must invite you with a link. Open the link they send you.
+            You have no invitations yet. Ask to join an upcoming listed auction below, or open the invite link a buyer
+            sends you.
           </p>
-          <p className="hint">Once you accept, the buyer reviews your company details and approves you before you can bid.</p>
+          <p className="hint">Either way, the buyer reviews your company details and approves you before you can bid.</p>
         </EmptyState>
       )}
       {auctions?.map((auction) => {
@@ -60,9 +67,14 @@ function SellerList() {
               { label: 'Ends', value: formatIST(auction.endAt) },
             ]}
             notices={
-              auction.approvalStatus === 'pending' && (
-                <Notice tone="warning">The buyer has not approved you yet; you cannot bid until then.</Notice>
-              )
+              <>
+                {auction.approvalStatus === 'pending' && (
+                  <Notice tone="warning">The buyer has not approved you yet; you cannot bid until then.</Notice>
+                )}
+                {auction.state === 'waiting' && (
+                  <Notice tone="warning">The auction did not start yet. The buyer will choose a new start time.</Notice>
+                )}
+              </>
             }
             actions={
               <>
@@ -77,6 +89,7 @@ function SellerList() {
           />
         );
       })}
+      <SellerListed onChange={refresh} />
     </>
   );
 }

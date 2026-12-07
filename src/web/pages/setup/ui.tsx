@@ -60,8 +60,8 @@ export function FormError({ message }: { message: string }) {
   ) : null;
 }
 
-/** Loads GET data; an expired or missing session goes to the login page. */
-export function useLoad<T>(path: string) {
+/** Loads GET data; an expired or missing session goes to the login page. Not `wanted` yet: no request. */
+export function useLoad<T>(path: string, wanted = true) {
   const navigate = useNavigate();
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
@@ -82,9 +82,19 @@ export function useLoad<T>(path: string) {
   }, [path, navigate]);
   useEffect(() => {
     // State is only set after the request resolves.
-    void reload();
-  }, [reload]);
+    if (wanted) void reload();
+  }, [wanted, reload]);
   return { data, error, reload };
+}
+
+/** Runs `run` when `key` differs from what it was: not on mount, where the data has just been loaded. */
+export function useOnChange(key: string, run: () => unknown) {
+  const seen = useRef(key);
+  useEffect(() => {
+    if (seen.current === key) return;
+    seen.current = key;
+    void run();
+  }, [key, run]);
 }
 
 /**

@@ -578,7 +578,7 @@ async function uiPhase() {
     await settled(p);
     const sh = await text(p);
     rec('u2.seller-signup-lands-on-seller-home', true, p.url());
-    rec('u2.seller-empty-state-exact-text', sh.includes('You have no invitations yet. To bid, a buyer must invite you with a link. Open the link they send you.'), sh.slice(0, 400));
+    rec('u2.seller-empty-state-exact-text', sh.includes('You have no invitations yet. Ask to join an upcoming listed auction below, or open the invite link a buyer sends you.'), sh.slice(0, 400));
     rec('u2.seller-home-no-browse-or-search', !/search|browse|all auctions/i.test(sh), '');
     // duplicate through UI
     const c1b = await ctxFor(browser); const pb = await c1b.newPage();

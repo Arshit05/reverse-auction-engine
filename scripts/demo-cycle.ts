@@ -1,7 +1,9 @@
 // Local test cycle: a fresh buyer, one Draft auction and four suppliers who have already joined it
 // (Pending approval), plus one spare invite link for testing the invite flow by hand.
-// Usage: npm run demo:cycle [-- --start-in 60] [--duration 30] [--buyer-email cycle-buyer@example.com] [--reset-passwords]
-// --start-in: minutes until the auction starts (default 60; publish before then). --duration: minutes it
+// With --listed: a Draft Listed auction instead, with no invitations or invite link, so that join requests
+// and approvals are done on screen. The start must be more than 15 minutes ahead (default 25).
+// Usage: npm run demo:cycle [-- --listed] [--start-in 60] [--duration 30] [--buyer-email cycle-buyer@example.com] [--reset-passwords]
+// --start-in: minutes until the auction starts (default 60, or 25 with --listed; publish before then). --duration: minutes it
 // lasts (default 30, 10 to 240; the app itself allows 1 to 10080).
 // Runs as the app role (DATABASE_URL), through the same hashing, audit and terms code as the app.
 // Passwords are printed once and stored nowhere. Refuses NODE_ENV=production and non-local databases.
@@ -37,7 +39,8 @@ export interface CycleResult {
   auctionId: string;
   startAt: Date;
   durationMin: number;
-  spareLink: string;
+  /** Null for a Listed auction: nobody is invited. */
+  spareLink: string | null;
 }
 
 export interface CycleOptions {
@@ -46,13 +49,27 @@ export interface CycleOptions {
   startInMinutes?: number;
   durationMin?: number;
   resetPasswords?: boolean;
+  listed?: boolean;
 }
 
 const newPassword = (): string => randomBytes(18).toString('base64url');
 
+/** Business names are unique among buyers (FR-72): a new buyer gets the fixed name, numbered if taken. */
+async function freeBuyerName(pool: pg.Pool): Promise<string> {
+  for (let n = 1; ; n += 1) {
+    const name = n === 1 ? CYCLE_BUYER_NAME : `${CYCLE_BUYER_NAME} ${n}`;
+    const taken = await pool.query(
+      `SELECT 1 FROM users WHERE role = 'buyer'
+         AND lower(regexp_replace(btrim(display_name), '\\s+', ' ', 'g')) = lower($1)`,
+      [name],
+    );
+    if (taken.rows.length === 0) return name;
+  }
+}
+
 /** Creates the account, or reuses it. A reused account keeps its password unless resetPasswords is set. */
 async function ensureAccount(
-  pool: pg.Pool, email: string, role: 'buyer' | 'seller', reset: boolean, displayName?: string,
+  pool: pg.Pool, email: string, role: 'buyer' | 'seller', reset: boolean,
 ): Promise<{ id: string; password: string | null }> {
   const found = await pool.query<{ id: string; role: string }>('SELECT id, role FROM users WHERE email = $1', [email]);
   const existing = found.rows[0];
@@ -64,7 +81,7 @@ async function ensureAccount(
     return { id: existing.id, password };
   }
   const password = newPassword();
-  if (role === 'buyer') return { id: await seedBuyer(pool, email, password, displayName), password };
+  if (role === 'buyer') return { id: await seedBuyer(pool, email, password, await freeBuyerName(pool)), password };
   assertPassword(password, email);
   const hash = await hashPassword(password);
   const id = await withTransaction(pool, async (client) => {
@@ -83,16 +100,20 @@ async function ensureAccount(
 
 export async function seedCycle(pool: pg.Pool, options: CycleOptions): Promise<CycleResult> {
   const buyerEmail = normaliseEmail(options.buyerEmail ?? 'cycle-buyer@example.com');
-  const startIn = options.startInMinutes ?? 60;
+  const listed = options.listed === true;
+  const startIn = options.startInMinutes ?? (listed ? 25 : 60);
   const duration = options.durationMin ?? 30;
   if (!Number.isInteger(duration) || duration < 10 || duration > 240) {
     throw new Error('--duration must be a whole number of minutes from 10 to 240.');
   }
-  if (!Number.isInteger(startIn) || startIn < 5 || startIn > 1440) {
-    throw new Error('--start-in must be a whole number of minutes from 5 to 1440.');
+  // A Listed auction can only be published more than 15 minutes ahead.
+  const minStartIn = listed ? 16 : 5;
+  if (!Number.isInteger(startIn) || startIn < minStartIn || startIn > 1440) {
+    throw new Error(`--start-in must be a whole number of minutes from ${minStartIn} to 1440.`);
   }
   const reset = options.resetPasswords === true;
-  const buyer = await ensureAccount(pool, buyerEmail, 'buyer', reset, CYCLE_BUYER_NAME);
+  const buyer = await ensureAccount(pool, buyerEmail, 'buyer', reset);
+  const named = await pool.query<{ display_name: string | null }>('SELECT display_name FROM users WHERE id = $1', [buyer.id]);
   const sellerAccounts: { id: string; password: string | null; email: string; s: (typeof SELLERS)[number] }[] = [];
   for (const [i, s] of SELLERS.entries()) {
     const email = `cycle-seller${i + 1}@example.com`;
@@ -105,13 +126,14 @@ export async function seedCycle(pool: pg.Pool, options: CycleOptions): Promise<C
     // Money is paise: ceiling 90.00, reserve 60.00 (internal), step 0.50.
     const a = await client.query<{ id: string }>(
       `INSERT INTO auctions (buyer_id, product, qty, unit, delivery_terms, ceiling_paise, reserve_paise,
-         step_paise, start_at, duration_min, end_at, tc_version)
+         step_paise, start_at, duration_min, end_at, tc_version, visibility)
        VALUES ($1, 'Copper wire 2.5mm', 1000, 'm', 'Delivered to the buyer works, within 7 days of award.',
-         9000, 6000, 50, $2, $4::int, $2::timestamptz + make_interval(mins => $4::int), $3)
+         9000, 6000, 50, $2, $4::int, $2::timestamptz + make_interval(mins => $4::int), $3, $5)
        RETURNING id`,
-      [buyer.id, startAt.toISOString(), CURRENT_TC_VERSION, duration],
+      [buyer.id, startAt.toISOString(), CURRENT_TC_VERSION, duration, listed ? 'listed' : 'private'],
     );
     const id = a.rows[0]!.id;
+    if (listed) return id;
     for (const acc of sellerAccounts) {
       const token = newInviteToken();
       const inv = await client.query<{ id: string }>(
@@ -143,9 +165,10 @@ export async function seedCycle(pool: pg.Pool, options: CycleOptions): Promise<C
     return id;
   });
   return {
-    buyer: { email: buyerEmail, password: buyer.password, company: CYCLE_BUYER_NAME },
+    buyer: { email: buyerEmail, password: buyer.password, company: named.rows[0]?.display_name ?? '' },
     sellers: sellerAccounts.map((a) => ({ email: a.email, password: a.password, company: a.s.company })),
-    auctionId, startAt, durationMin: duration, spareLink: `${options.appOrigin}/invite/${spareToken}`,
+    auctionId, startAt, durationMin: duration,
+    spareLink: listed ? null : `${options.appOrigin}/invite/${spareToken}`,
   };
 }
 
@@ -155,12 +178,13 @@ if (import.meta.main) {
     const { values } = parseArgs({
       options: {
         'start-in': { type: 'string' }, duration: { type: 'string' }, 'buyer-email': { type: 'string' }, 'reset-passwords': { type: 'boolean' },
+        listed: { type: 'boolean' },
       },
     });
     const appOrigin = process.env.APP_ORIGIN;
     if (!appOrigin) throw new Error('Missing environment variable: APP_ORIGIN');
     const r = await seedCycle(pool, {
-      appOrigin, buyerEmail: values['buyer-email'], resetPasswords: values['reset-passwords'],
+      appOrigin, buyerEmail: values['buyer-email'], resetPasswords: values['reset-passwords'], listed: values.listed,
       startInMinutes: values['start-in'] === undefined ? undefined : Number(values['start-in']),
       durationMin: values.duration === undefined ? undefined : Number(values.duration),
     });
@@ -172,8 +196,17 @@ if (import.meta.main) {
       console.log(`Seller ${i + 1}  ${s.email.padEnd(30)} ${pw(s).padEnd(25)} ${s.company}`);
     }
     console.log(`\nBuyer login page: ${appOrigin}/login`);
-    console.log(`Spare invite link (${SPARE_LABEL}, single use, valid ${INVITE_TTL_HOURS} hours):\n  ${r.spareLink}`);
-    console.log(`\nDraft auction "Copper wire 2.5mm": ceiling Rs 90.00, reserve Rs 60.00, step Rs 0.50, ${r.durationMin} minutes.`);
-    console.log(`Starts ${r.startAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST. Publish it before then.`);
+    if (r.spareLink) {
+      console.log(`Spare invite link (${SPARE_LABEL}, single use, valid ${INVITE_TTL_HOURS} hours):\n  ${r.spareLink}`);
+    }
+    const ist = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+    console.log(`\nDraft ${r.spareLink ? '' : 'LISTED '}auction "Copper wire 2.5mm": ceiling Rs 90.00, reserve Rs 60.00, step Rs 0.50, ${r.durationMin} minutes.`);
+    if (r.spareLink) {
+      console.log(`Starts ${ist(r.startAt)} IST. Publish it before then.`);
+    } else {
+      const cutoff = ist(new Date(r.startAt.getTime() - 15 * 60_000));
+      console.log(`Starts ${ist(r.startAt)} IST. Nobody is invited: sellers ask to join on screen.`);
+      console.log(`Publish and send the requests before ${cutoff} IST (15 minutes before the start).`);
+    }
   });
 }

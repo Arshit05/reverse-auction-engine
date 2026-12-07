@@ -3,6 +3,7 @@
 import type pg from 'pg';
 import { paiseToDecimal } from '../../shared/money.ts';
 import type { Id } from '../../shared/types.ts';
+import { detailSql } from '../api/setup-db.ts';
 
 export const EXPORT_TYPES = [
   'bid_accepted', 'auction_extended', 'auction_cancelled', 'auction_closed', 'award_auto', 'award_override',
@@ -74,17 +75,24 @@ export function toCsv(rows: readonly ExportRow[]): string {
   return csvLine(CSV_HEADER) + rows.map((r) => csvLine(exportCells(r))).join('');
 }
 
+/**
+ * Joins for the company details of the seller in `key` of this auction, aliases suffixed `n`.
+ * `detailSql` picks the approved request's details or the pair profile's (ARCH 16.4a).
+ */
+const sellerJoins = (key: 'sellerId' | 'originalSellerId', n: '_s' | '_o') => `
+       LEFT JOIN invitations i${n} ON i${n}.auction_id = e.auction_id AND i${n}.seller_id::text = e.data->>'${key}'
+       LEFT JOIN seller_profiles p${n} ON p${n}.buyer_id = a.buyer_id AND p${n}.seller_id::text = e.data->>'${key}'
+       LEFT JOIN join_requests r${n} ON r${n}.auction_id = e.auction_id AND r${n}.status = 'approved'
+         AND r${n}.seller_id::text = e.data->>'${key}'`;
+
 /** Audit rows for one auction. The caller has checked buyer ownership (SEC-045, FR-40). */
 export async function loadExportRows(db: Pick<pg.ClientBase, 'query'>, auctionId: Id): Promise<ExportRow[]> {
   const r = await db.query<ExportRow>(
     `SELECT e.id, e.type, e.created_at, e.data,
-            sp.company_name AS seller_company, sp.gstin AS seller_gstin, pp.company_name AS previous_company
+            ${detailSql('company_name', '_s')} AS seller_company, ${detailSql('gstin', '_s')} AS seller_gstin,
+            ${detailSql('company_name', '_o')} AS previous_company
        FROM audit_events e
-       JOIN auctions a ON a.id = e.auction_id
-       LEFT JOIN seller_profiles sp
-         ON sp.buyer_id = a.buyer_id AND sp.seller_id::text = e.data->>'sellerId'
-       LEFT JOIN seller_profiles pp
-         ON pp.buyer_id = a.buyer_id AND pp.seller_id::text = e.data->>'originalSellerId'
+       JOIN auctions a ON a.id = e.auction_id${sellerJoins('sellerId', '_s')}${sellerJoins('originalSellerId', '_o')}
       WHERE e.auction_id = $1 AND e.type = ANY($2::text[])
       ORDER BY e.id`,
     [auctionId, [...EXPORT_TYPES]],

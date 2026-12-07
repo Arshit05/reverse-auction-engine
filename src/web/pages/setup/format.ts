@@ -41,6 +41,12 @@ const codeMessages = new Map<string, string>([
   ['reserve_above_ceiling', 'Reserve cannot be higher than the ceiling.'],
   ['start_in_past', 'The start time has already passed. Choose a start time in the future (IST).'],
   ['too_few_invites', 'Invite at least 3 sellers before publishing.'],
+  ['start_too_soon', 'Choose a start time more than 15 minutes from now (IST).'],
+  ['invalid_characters', 'Remove hidden or control characters.'],
+  ['invalid_at_sign', 'Do not use @ or an email address.'],
+  ['invalid_length', 'Enter 1 to 80 characters.'],
+  ['reason_length', 'Give a reason of 10 to 500 characters.'],
+  ['profile_required', 'Enter your company details.'],
 ]);
 
 /** Publish has no form fields; its field errors are shown as text on the auction card. */
@@ -51,6 +57,9 @@ export function publishErrorMessage(error: ApiError): string | null {
     .map(([key, code]) => {
       if (code === 'start_in_past') {
         return 'The start time has already passed. Use Change start time, or create a new auction.';
+      }
+      if (code === 'start_too_soon') {
+        return 'A listed auction must start more than 15 minutes from now. Use Change start time, then publish again.';
       }
       return fieldMessage(key.split('.').at(-1) ?? key, code);
     })
@@ -117,12 +126,21 @@ const errorMessages = new Map<ErrorCode, string>([
   ['invalid_invite', 'This invite link is not valid. Ask the buyer for a new one.'],
   ['draft_cap', 'You have reached the limit of draft auctions. Publish or cancel one before creating another.'],
   ['invite_cap', 'You have reached the limit of unused invite links. Revoke some or wait for them to be used or to expire.'],
+  ['display_name_required', 'Add your business name before publishing a listed auction.'],
+  ['display_name_taken', 'Another buyer already uses this business name. Choose a different one.'],
+  ['listed_cap', 'You have reached the limit of listed auctions waiting to start.'],
+  ['requests_closed', 'Requests for this auction are closed.'],
+  ['already_requested', 'You have already asked to join this auction.'],
+  ['already_invited', 'You are already invited to this auction. Find it under your invitations.'],
+  ['requests_full', 'This auction is not accepting more requests.'],
+  ['already_decided', 'This request was already decided.'],
+  ['decision_closed', 'You can no longer decide this request: the auction is starting or has started.'],
   ['rate_limited', 'Too many attempts. Wait a while and try again.'],
   ['payload_too_large', 'The details are too long.'],
   ['service_unavailable', 'The service is unreachable. Try again.'],
 ]);
 
-const serverMessageCodes = new Set<string>(['draft_cap', 'invite_cap']);
+const serverMessageCodes = new Set<string>(['draft_cap', 'invite_cap', 'listed_cap', 'requests_full']);
 
 /** For cap errors the server message is exact (it names the limit), so it wins over the generic text. */
 export function errorMessage(code: ErrorCode, serverMessage?: string): string {
@@ -134,6 +152,7 @@ const stateLabels = new Map<AuctionState | SellerAuctionState, string>([
   ['draft', 'Draft'],
   ['scheduled', 'Scheduled'],
   ['live', 'Live'],
+  ['waiting', 'Waiting for a new start time'],
   ['closed', 'Closed'],
   ['cancelled', 'Cancelled'],
   ['awarded', 'Awarded'],
@@ -146,9 +165,9 @@ export function stateLabel(state: AuctionState | SellerAuctionState): string {
   return stateLabels.get(state) ?? state;
 }
 
-/** Live room before the end, result view afterwards; drafts have neither. */
+/** Live room before the end (also while waiting for a new start), result view afterwards; drafts have neither. */
 export function auctionPath(role: 'buyer' | 'seller', id: string, state: AuctionState | SellerAuctionState): string | null {
   if (state === 'draft') return null;
-  const view = state === 'scheduled' || state === 'live' ? 'live' : 'result';
+  const view = state === 'scheduled' || state === 'live' || state === 'waiting' ? 'live' : 'result';
   return `/${role}/auctions/${encodeURIComponent(id)}/${view}`;
 }

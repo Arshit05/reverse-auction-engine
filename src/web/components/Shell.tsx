@@ -1,28 +1,27 @@
 // App shell: branded header with role nav and account, page body, footer (U01, NFR-13).
 // Classes only, no style attributes or external assets (SEC-044). React escapes all output.
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import type { Role } from '../../shared/types.ts';
 import { api, errorCode } from '../api.ts';
 import { errorMessage } from '../pages/setup/format.ts';
 import { BrandMark, PRODUCT_NAME, TAGLINE } from './Brand.tsx';
 import { IconChecklist, IconClock, IconEye, IconInvite, IconPodium, IconPriceDrop } from './Icons.tsx';
-import { navFor } from './nav.ts';
+import { isSignedOutPage, navFor } from './nav.ts';
+import { NotificationBell, NotificationsProvider } from './Notifications.tsx';
 import { usePageTitle } from './pageTitle.ts';
 
 export type ShellAccount = { email: string; role: Role };
 
 const AccountContext = createContext<(account: ShellAccount | null) => void>(() => undefined);
 
-/** Signed-in pages publish the current account so the header can show it; cleared when the page unmounts. */
+/** Signed-in pages publish the current account so the header can show it; it is kept between pages. */
 export function useShellAccount(account: ShellAccount | null) {
   const setAccount = useContext(AccountContext);
   const email = account?.email;
   const role = account?.role;
   useEffect(() => {
-    if (!email || !role) return;
-    setAccount({ email, role });
-    return () => setAccount(null);
+    if (email && role) setAccount({ email, role });
   }, [setAccount, email, role]);
 }
 
@@ -54,6 +53,7 @@ function AccountArea({ account }: { account: ShellAccount }) {
       </nav>
       <div className="site-account">
         <span className="site-account__email">Signed in as {account.email}</span>
+        <NotificationBell role={account.role} />
         <button type="button" onClick={() => void logout()}>
           Log out
         </button>
@@ -95,8 +95,13 @@ function SiteFooter() {
 export function AppShell() {
   const [account, setAccount] = useState<ShellAccount | null>(null);
   usePageTitle();
+  // Kept across signed-in pages so the bell keeps one socket; forgotten on login (after logout or an
+  // expired session), sign-up and invite pages.
+  const { pathname } = useLocation();
+  if (account && isSignedOutPage(pathname)) setAccount(null);
   return (
     <AccountContext.Provider value={setAccount}>
+      <NotificationsProvider account={account?.email ?? null}>
       <div className="shell">
         <a className="skip-link" href="#main">
           Skip to main content
@@ -107,6 +112,7 @@ export function AppShell() {
         </div>
         <SiteFooter />
       </div>
+      </NotificationsProvider>
     </AccountContext.Provider>
   );
 }

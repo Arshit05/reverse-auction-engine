@@ -12,6 +12,11 @@ export function PrivacyNotice() {
         auctions and the buyer can verify you. The inviting buyer can see these details. The operator of this service
         can access the database. Records are kept for 3 years.
       </p>
+      <p>
+        Listed auctions: every registered seller can see the buyer's business name and a short summary of the auction.
+        If you send a join request, your company name, GSTIN, contact person name and phone are shared with that
+        buyer, who is not verified by Dippr.
+      </p>
       <p>Grievance contact: [to be added before real use].</p>
     </Notice>
   );
