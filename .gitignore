@@ -7,3 +7,7 @@ test-results/
 .env
 .env.*
 !.env.example
+
+# Personal interview notes and screenshots
+docs/interview/
+tests/e2e/.*.png

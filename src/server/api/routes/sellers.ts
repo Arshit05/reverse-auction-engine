@@ -1,15 +1,15 @@
 // T05: supplier verification (PRD 3.2, FR-62): seller resubmit, buyer approve/reject. Paths are relative to /api.
 import { Router, type Request, type Response } from 'express';
 import type pg from 'pg';
-import { emptyBodySchema, idSchema, profileSchema, rejectSellerSchema } from '../../shared/schemas.ts';
-import type { Id, LatestProfile } from '../../shared/types.ts';
-import { writeAudit } from '../audit.ts';
-import { requireAuctionAccess, requireRole } from '../auth/guards.ts';
-import { currentUser } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { withTransaction } from '../db.ts';
-import { parseInput, sendError } from './http.ts';
-import { lockSellerAuctions, upsertProfile } from './setup-db.ts';
+import { emptyBodySchema, idSchema, profileSchema, rejectSellerSchema } from '../../../shared/schemas.ts';
+import type { Id, LatestProfile } from '../../../shared/types.ts';
+import { writeAudit } from '../../audit.ts';
+import { requireAuctionAccess, requireRole } from '../../auth/guards.ts';
+import { currentUser } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { withTransaction } from '../../db.ts';
+import { parseInput, sendError } from '../http.ts';
+import { lockSellerAuctions, upsertProfile } from '../../queries.ts';
 
 type Decision = { kind: 'approve' } | { kind: 'reject'; reason: string };
 
@@ -19,6 +19,7 @@ export function sellersRouter(ctx: AppContext): Router {
 
   // T24 (SEC-086d): the caller's own most recent details, to pre-fill a new invite or join request.
   // Rev 9 (ARCH 16.6): the newer of the latest pair profile and the latest join request. Own data only.
+  // API: GET /api/profile/latest
   router.get('/profile/latest', requireRole('seller'), async (req, res) => {
     const user = currentUser(req)!;
     const r = await pool.query<{ company_name: string; gstin: string; contact_name: string; contact_phone: string }>(
@@ -41,6 +42,7 @@ export function sellersRouter(ctx: AppContext): Router {
   });
 
   // Seller corrects details for one buyer; back to Pending. Approved details are locked.
+  // API: PUT /api/profile/:buyerId
   router.put('/profile/:buyerId', requireRole('seller'), async (req, res) => {
     const buyerId = idSchema.safeParse(req.params.buyerId);
     if (!buyerId.success) return sendError(res, 'not_found');
@@ -110,7 +112,9 @@ export function sellersRouter(ctx: AppContext): Router {
     };
 
   const owner = requireAuctionAccess(pool, ['buyer']);
+  // API: POST /api/auctions/:id/sellers/:sid/approve
   router.post('/auctions/:id/sellers/:sid/approve', owner, decide('approve'));
+  // API: POST /api/auctions/:id/sellers/:sid/reject
   router.post('/auctions/:id/sellers/:sid/reject', owner, decide('reject'));
   return router;
 }

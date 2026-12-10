@@ -1,6 +1,6 @@
 // Shared DB steps for invites and supplier verification (T05).
 import type pg from 'pg';
-import type { Id } from '../../shared/types.ts';
+import type { Id } from '../shared/types.ts';
 
 type Db = Pick<pg.ClientBase, 'query'>;
 

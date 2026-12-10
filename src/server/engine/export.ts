@@ -3,7 +3,7 @@
 import type pg from 'pg';
 import { paiseToDecimal } from '../../shared/money.ts';
 import type { Id } from '../../shared/types.ts';
-import { detailSql } from '../api/setup-db.ts';
+import { detailSql } from '../queries.ts';
 
 export const EXPORT_TYPES = [
   'bid_accepted', 'auction_extended', 'auction_cancelled', 'auction_closed', 'award_auto', 'award_override',

@@ -1,9 +1,9 @@
 // T05 pure helpers: field errors, invite tokens, seller home allow-list.
 import { describe, expect, it } from 'vitest';
 import { acceptInviteSchema, auctionInputSchema, claimInviteSchema, inviteTokenSchema } from '../../src/shared/schemas.ts';
-import { sellerHome } from '../../src/server/api/auctions.ts';
+import { sellerHome } from '../../src/server/api/routes/auctions.ts';
 import { parseInput } from '../../src/server/api/http.ts';
-import { hashInviteToken, newInviteToken } from '../../src/server/api/invites.ts';
+import { hashInviteToken, newInviteToken } from '../../src/server/api/routes/invites.ts';
 
 describe('parseInput field errors', () => {
   it('keys by dotted path and uses our codes', () => {

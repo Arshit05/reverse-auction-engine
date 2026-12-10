@@ -4,19 +4,19 @@ import { Router, type Request } from 'express';
 import type pg from 'pg';
 import {
   acceptInviteSchema, claimInviteSchema, createInviteSchema, emptyBodySchema, idSchema, inviteTokenSchema,
-} from '../../shared/schemas.ts';
+} from '../../../shared/schemas.ts';
 import type {
   AuctionState, Id, InviteInfo, InviteLink, InviteList, InviteListItem, InviteStatus, Me,
-} from '../../shared/types.ts';
-import { writeAudit } from '../audit.ts';
-import { requireAuctionAccess } from '../auth/guards.ts';
-import { checkPasswordPolicy, hashPassword, verifyPassword } from '../auth/password.ts';
-import { currentUser, regenerateSession, saveSession } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { withTransaction } from '../db.ts';
+} from '../../../shared/types.ts';
+import { writeAudit } from '../../audit.ts';
+import { requireAuctionAccess } from '../../auth/guards.ts';
+import { checkPasswordPolicy, hashPassword, verifyPassword } from '../../auth/password.ts';
+import { currentUser, regenerateSession, saveSession } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { withTransaction } from '../../db.ts';
 import { CAP_MESSAGES, lockBuyer, MAX_UNUSED_INVITES } from './auctions.ts';
-import { iso, parseInput, sendError } from './http.ts';
-import { lockSellerAuctions, type ProfileData, UNUSED_SQL, upsertProfile } from './setup-db.ts';
+import { iso, parseInput, sendError } from '../http.ts';
+import { lockSellerAuctions, type ProfileData, UNUSED_SQL, upsertProfile } from '../../queries.ts';
 
 export const INVITE_TTL_HOURS = 72;
 const OPEN_STATES: readonly AuctionState[] = ['draft', 'scheduled', 'live', 'waiting'];
@@ -142,6 +142,7 @@ export function invitesRouter(ctx: AppContext): Router {
 
   // Buyer creates a single-use link; the raw token is returned only in this response.
   // With `replaces`, that unused link is revoked in the same transaction and its label carried over (T17).
+  // API: POST /api/auctions/:id/invites
   router.post('/auctions/:id/invites', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
     const parsed = parseInput(createInviteSchema, req.body);
     if (!parsed.ok) return void res.status(400).json(parsed.error);
@@ -200,12 +201,14 @@ export function invitesRouter(ctx: AppContext): Router {
   });
 
   // T17: the buyer's own invite list with status and label. Links cannot be shown again (hash only).
+  // API: GET /api/auctions/:id/invites
   router.get('/auctions/:id/invites', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
     const r = await pool.query<InviteListRow>(INVITE_LIST_SQL, [String(req.params.id)]);
     res.json({ invites: r.rows.map(toInviteListItem) } satisfies InviteList);
   });
 
   // T17: revoke an unused link. A revoked link then gets the same answer as an expired one (SEC-008).
+  // API: POST /api/auctions/:id/invites/:inviteId/revoke
   router.post('/auctions/:id/invites/:inviteId/revoke', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
     const parsed = parseInput(emptyBodySchema, req.body);
     if (!parsed.ok) return void res.status(400).json(parsed.error);
@@ -230,6 +233,7 @@ export function invitesRouter(ctx: AppContext): Router {
   });
 
   // Public: validate a link. Unknown, used, expired, revoked or closed all give the same answer (SEC-008).
+  // API: GET /api/invites/:token
   router.get('/invites/:token', async (req, res) => {
     const token = inviteTokenSchema.safeParse(req.params.token);
     if (!token.success) return sendError(res, 'invalid_invite');
@@ -247,6 +251,7 @@ export function invitesRouter(ctx: AppContext): Router {
 
   // Accept: new seller sets a password, existing seller proves theirs (SEC-009, SEC-086a). Starts a session.
   // Failed attempts count against the shared login limits, so this is not a password-guessing side door.
+  // API: POST /api/invites/:token/accept
   router.post('/invites/:token/accept', ...ctx.limits.login, async (req, res) => {
     const token = inviteTokenSchema.safeParse(req.params.token);
     if (!token.success) return sendError(res, 'invalid_invite');
@@ -309,6 +314,7 @@ export function invitesRouter(ctx: AppContext): Router {
 
   // Claim (SEC-086b): a signed-in seller uses a link. The token is consumed only here, after a successful login.
   // No password is verified, so the login limiter is not involved (SEC-087).
+  // API: POST /api/invites/:token/claim
   router.post('/invites/:token/claim', async (req, res) => {
     const user = currentUser(req);
     if (!user) return sendError(res, 'unauthenticated');

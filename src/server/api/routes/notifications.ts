@@ -3,13 +3,13 @@
 // 404 (SEC-101). Items carry only the SEC-102 allow-list (toItem).
 import { Router } from 'express';
 import { z } from 'zod';
-import { idSchema } from '../../shared/schemas.ts';
-import type { Id, NotificationList } from '../../shared/types.ts';
-import { requireAuth } from '../auth/guards.ts';
-import { currentUser } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { NOTIFICATION_COLUMNS, toItem, type NotificationRow } from '../notifications.ts';
-import { parseInput, sendError } from './http.ts';
+import { idSchema } from '../../../shared/schemas.ts';
+import type { Id, NotificationList } from '../../../shared/types.ts';
+import { requireAuth } from '../../auth/guards.ts';
+import { currentUser } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { NOTIFICATION_COLUMNS, toItem, type NotificationRow } from '../../notifications.ts';
+import { parseInput, sendError } from '../http.ts';
 
 export const NOTIFICATIONS_DEFAULT_LIMIT = 20;
 export const NOTIFICATIONS_MAX_LIMIT = 50;
@@ -25,6 +25,7 @@ export function notificationsRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
 
+  // API: GET /api/notifications
   router.get('/notifications', requireAuth, async (req, res) => {
     const parsed = parseInput(notificationsQuerySchema, req.query);
     if (!parsed.ok) return void res.status(400).json(parsed.error);
@@ -51,6 +52,7 @@ export function notificationsRouter(ctx: AppContext): Router {
     } satisfies NotificationList);
   });
 
+  // API: POST /api/notifications/:id/read
   router.post('/notifications/:id/read', requireAuth, async (req, res) => {
     const userId = currentUser(req)!.id;
     const id = String(req.params.id);

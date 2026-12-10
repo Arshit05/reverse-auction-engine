@@ -9,7 +9,7 @@ import { idSchema } from '../../shared/schemas.ts';
 import type {
   AuctionState, AwardKind, AwardView, BuyerResult, Id, SellerResult,
 } from '../../shared/types.ts';
-import { detailSql, ELIGIBLE_SQL } from '../api/setup-db.ts';
+import { detailSql, ELIGIBLE_SQL } from '../queries.ts';
 
 /** States with a result. Closed is transient and never stored. */
 export const RESULT_STATES: readonly AuctionState[] = ['awarded', 'no_bids', 'reserve_not_met', 'cancelled'];

@@ -6,6 +6,27 @@ A web app where a buyer invites suppliers to a live, timed, reverse auction: the
 
 **This package runs on one Windows computer for demonstration. It is not deployed anywhere.**
 
+## Project structure
+
+```
+src/
+  server/            Node.js backend
+    api/             HTTP endpoints (routes/); full list with examples in api/README.md
+    auth/            passwords, sessions, permissions, rate limits
+    engine/          auction logic: bid, close, cancel, override, snapshot, result, export
+    realtime/        Socket.IO live updates
+    queries.ts       SQL shared by the routes and the engine
+    sweeper.ts       timer that starts and closes auctions
+    app.ts, index.ts Express app and server start
+  web/               React frontend (pages/, components/)
+  shared/            types, validation, money and auction rules used by both sides
+migrations/          database tables, applied in order
+scripts/             setup, migration and demo data
+tests/               unit, integration and manual browser checks (e2e/)
+```
+
+API reference: [src/server/api/README.md](src/server/api/README.md)
+
 ## Prerequisites
 
 - Windows 10 or 11
@@ -55,7 +76,7 @@ To use your own buyer instead of the demo data, create one (you are asked for th
 npm run seed:buyer -- --email you@example.com --display-name "Your Business Name"
 ```
 
-The display name is shown to suppliers on invite pages. Buyers are created only this way; there is no sign-up page.
+The display name is shown to suppliers on invite pages. Buyers and sellers can also sign up in the app.
 
 ### If PostgreSQL is stopped
 
@@ -123,7 +144,7 @@ Needs `.env` and the migration done, and the dev server running (`npm run dev`) 
 
 ## Security model, briefly
 
-- Buyers are created by the operator only. Suppliers join only by a single-use invite link (72 hours) and are approved by the buyer.
+- Anyone can sign up as a buyer or seller (rate limited). A seller joins an auction by a single-use invite link (72 hours), or by asking to join a listed auction, and must be approved by the buyer.
 - Passwords are hashed with Argon2id. Invite tokens are stored only as hashes. Sessions are server-side cookies.
 - The server runs as a database role that owns nothing and cannot alter, delete or truncate bids, awards or the audit log.
 - All amounts are integer paise; the server clock decides every timing question.
@@ -150,4 +171,4 @@ npm run lint
 npm test
 ```
 
-Tests create and drop their own throwaway schemas inside `auction_test`. Do not run two test runs at the same time. Browser tests (`npm run test:e2e`) need Playwright browsers and the dev server running.
+Tests create and drop their own throwaway schemas inside `auction_test`. Do not run two test runs at the same time. The files in `tests/e2e/` are standalone browser checks run by hand; they are not part of `npm test`.

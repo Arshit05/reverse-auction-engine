@@ -1,7 +1,7 @@
 // L01 (rev 9) pure rules: Listed start decision, no Listed lazy promotion, cancel from Waiting,
 // per-auction participation status and the seller-visible Waiting state (FR-77, FR-78, SEC-098, SEC-100).
 import { describe, expect, it } from 'vitest';
-import { ELIGIBLE_SQL } from '../../src/server/api/setup-db.ts';
+import { ELIGIBLE_SQL } from '../../src/server/queries.ts';
 import { checkEligibility } from '../../src/server/engine/bid.ts';
 import { cancelDenial } from '../../src/server/engine/cancel.ts';
 import { MIN_LISTED_PARTICIPANTS, startState } from '../../src/server/engine/close.ts';

@@ -1,18 +1,18 @@
-// Fixed router registration. Later tasks edit only their own router file.
+// Registers every router in routes/. The full API list is in README.md next to this file.
 import { Router } from 'express';
 import { apiMiddleware } from '../auth/index.ts';
 import type { AppContext } from '../context.ts';
-import { auctionsRouter } from './auctions.ts';
-import { authRouter } from './auth.ts';
-import { cancelRouter } from './cancel.ts';
-import { invitesRouter } from './invites.ts';
-import { joinRequestsRouter } from './join-requests.ts';
-import { listedRouter } from './listed.ts';
-import { notificationsRouter } from './notifications.ts';
-import { resultsRouter } from './results.ts';
-import { sellersRouter } from './sellers.ts';
-import { signupRouter } from './signup.ts';
-import { snapshotsRouter } from './snapshots.ts';
+import { auctionsRouter } from './routes/auctions.ts';
+import { authRouter } from './routes/auth.ts';
+import { cancelRouter } from './routes/cancel.ts';
+import { invitesRouter } from './routes/invites.ts';
+import { joinRequestsRouter } from './routes/join-requests.ts';
+import { listedRouter } from './routes/listed.ts';
+import { notificationsRouter } from './routes/notifications.ts';
+import { resultsRouter } from './routes/results.ts';
+import { sellersRouter } from './routes/sellers.ts';
+import { signupRouter } from './routes/signup.ts';
+import { snapshotsRouter } from './routes/snapshots.ts';
 
 const routers = [
   authRouter, // T04: /login, /logout, /me

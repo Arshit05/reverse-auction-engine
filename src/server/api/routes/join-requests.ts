@@ -4,21 +4,21 @@
 // Paths are relative to /api.
 import { Router, type Request, type Response } from 'express';
 import type pg from 'pg';
-import { emptyBodySchema, idSchema, joinRequestSchema, rejectRequestSchema } from '../../shared/schemas.ts';
+import { emptyBodySchema, idSchema, joinRequestSchema, rejectRequestSchema } from '../../../shared/schemas.ts';
 import type {
   ApprovalStatus, AuctionState, BuyerJoinRequest, BuyerJoinRequestList, ErrorCode, Id, JoinRequestProfile,
   JoinRequestStatus, SellerJoinRequest, SellerJoinRequestList, UserNotification, Visibility,
-} from '../../shared/types.ts';
-import { writeAudit } from '../audit.ts';
-import { requireAuctionAccess, requireRole } from '../auth/guards.ts';
-import { currentUser } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { withTransaction } from '../db.ts';
-import { isValidReason } from '../engine/cancel.ts';
-import { addNotifications, dedupeKeys } from '../notifications.ts';
+} from '../../../shared/types.ts';
+import { writeAudit } from '../../audit.ts';
+import { requireAuctionAccess, requireRole } from '../../auth/guards.ts';
+import { currentUser } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { withTransaction } from '../../db.ts';
+import { isValidReason } from '../../engine/cancel.ts';
+import { addNotifications, dedupeKeys } from '../../notifications.ts';
 import { LISTED_LEAD } from './auctions.ts';
-import { iso, parseInput, sendError } from './http.ts';
-import type { ProfileData } from './setup-db.ts';
+import { iso, parseInput, sendError } from '../http.ts';
+import type { ProfileData } from '../../queries.ts';
 
 export const MAX_REQUESTS_PER_AUCTION = 200; // SEC-104
 export const REQUESTS_FULL_MESSAGE = 'This auction is not accepting more requests.';
@@ -222,6 +222,7 @@ export function joinRequestsRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
 
+  // API: POST /api/auctions/:id/join-requests
   router.post('/auctions/:id/join-requests', requireRole('seller'), async (req, res) => {
     const auctionId = String(req.params.id);
     if (!idSchema.safeParse(auctionId).success) return sendError(res, 'not_found');
@@ -247,6 +248,7 @@ export function joinRequestsRouter(ctx: AppContext): Router {
     res.status(201).json({ status: 'requested' });
   });
 
+  // API: GET /api/join-requests
   router.get('/join-requests', requireRole('seller'), async (req, res) => {
     const user = currentUser(req)!;
     const r = await pool.query<OwnRequestRow>(
@@ -266,6 +268,7 @@ export function joinRequestsRouter(ctx: AppContext): Router {
 
   const owner = requireAuctionAccess(pool, ['buyer']);
 
+  // API: GET /api/auctions/:id/requests
   router.get('/auctions/:id/requests', owner, async (req, res) => {
     const r = await pool.query<OwnerRequestRow>(
       `SELECT r.id, r.status, r.created_at, r.decided_at, r.reject_reason,
@@ -308,7 +311,9 @@ export function joinRequestsRouter(ctx: AppContext): Router {
     res.status(204).end();
   };
 
+  // API: POST /api/auctions/:id/requests/:requestId/approve
   router.post('/auctions/:id/requests/:requestId/approve', owner, decide('approve'));
+  // API: POST /api/auctions/:id/requests/:requestId/reject
   router.post('/auctions/:id/requests/:requestId/reject', owner, decide('reject'));
   return router;
 }

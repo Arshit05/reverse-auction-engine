@@ -10,8 +10,8 @@
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import type pg from 'pg';
-import { hashInviteToken, INVITE_TTL_HOURS, newInviteToken } from '../src/server/api/invites.ts';
-import { upsertProfile } from '../src/server/api/setup-db.ts';
+import { hashInviteToken, INVITE_TTL_HOURS, newInviteToken } from '../src/server/api/routes/invites.ts';
+import { upsertProfile } from '../src/server/queries.ts';
 import { writeAudit } from '../src/server/audit.ts';
 import { hashPassword } from '../src/server/auth/password.ts';
 import { withTransaction } from '../src/server/db.ts';

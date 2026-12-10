@@ -9,7 +9,7 @@ import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedBuyer } from '../../scripts/seed-buyer.ts';
-import { countEligible } from '../../src/server/api/setup-db.ts';
+import { countEligible } from '../../src/server/queries.ts';
 import { createApp } from '../../src/server/app.ts';
 import { hashPassword } from '../../src/server/auth/password.ts';
 import type { Config } from '../../src/server/config.ts';

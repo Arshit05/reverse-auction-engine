@@ -1,6 +1,6 @@
 // T17 unit tests: invite schema, list mapping and the buyer-page helpers.
 import { describe, expect, it } from 'vitest';
-import { toInviteListItem } from '../../src/server/api/invites.ts';
+import { toInviteListItem } from '../../src/server/api/routes/invites.ts';
 import { createInviteSchema } from '../../src/shared/schemas.ts';
 import {
   checkInviteLabel, inviteActions, inviteCountsText, inviteLabelText, inviteStatusLabel,

@@ -13,7 +13,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dropSchema, provisionSchema } from '../helpers/schema.ts';
 import { seedBuyer } from '../../scripts/seed-buyer.ts';
-import { hashInviteToken } from '../../src/server/api/invites.ts';
+import { hashInviteToken } from '../../src/server/api/routes/invites.ts';
 import { createApp } from '../../src/server/app.ts';
 import { hashPassword } from '../../src/server/auth/password.ts';
 import type { Config } from '../../src/server/config.ts';

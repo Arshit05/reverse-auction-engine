@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertDemoEnvironment, seedCycle } from '../../scripts/demo-cycle.ts';
 import { verifyPassword } from '../../src/server/auth/password.ts';
 import { GSTIN_PATTERN } from '../../src/shared/schemas.ts';
-import { hashInviteToken } from '../../src/server/api/invites.ts';
+import { hashInviteToken } from '../../src/server/api/routes/invites.ts';
 import { dropSchema, provisionSchema } from '../helpers/schema.ts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');

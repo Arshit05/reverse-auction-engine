@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import type pg from 'pg';
-import { hashInviteToken, INVITE_TTL_HOURS, newInviteToken } from '../src/server/api/invites.ts';
+import { hashInviteToken, INVITE_TTL_HOURS, newInviteToken } from '../src/server/api/routes/invites.ts';
 import { writeAudit } from '../src/server/audit.ts';
 import { withTransaction } from '../src/server/db.ts';
 import { CURRENT_TC_VERSION } from '../src/server/terms.ts';

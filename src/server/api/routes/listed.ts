@@ -1,16 +1,16 @@
 // L03 (rev 9, ARCH 16.6, 16.8): seller listing of Listed auctions, buyer business name, reschedule from
 // Waiting. Paths are relative to /api.
 import { Router } from 'express';
-import { accountUpdateSchema, rescheduleSchema } from '../../shared/schemas.ts';
-import type { AuctionState, Id, ListingItem, ListingList, ListingMyStatus, UserNotification } from '../../shared/types.ts';
-import { writeAudit } from '../audit.ts';
-import { requireAuctionAccess, requireRole } from '../auth/guards.ts';
-import { currentUser } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { withTransaction } from '../db.ts';
-import { addNotifications, dedupeKeys, listedAudience } from '../notifications.ts';
+import { accountUpdateSchema, rescheduleSchema } from '../../../shared/schemas.ts';
+import type { AuctionState, Id, ListingItem, ListingList, ListingMyStatus, UserNotification } from '../../../shared/types.ts';
+import { writeAudit } from '../../audit.ts';
+import { requireAuctionAccess, requireRole } from '../../auth/guards.ts';
+import { currentUser } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { withTransaction } from '../../db.ts';
+import { addNotifications, dedupeKeys, listedAudience } from '../../notifications.ts';
 import { LISTED_LEAD, lockBuyer } from './auctions.ts';
-import { iso, parseInput, sendError } from './http.ts';
+import { iso, parseInput, sendError } from '../http.ts';
 
 export const MAX_LISTINGS = 50;
 
@@ -70,6 +70,7 @@ export function listedRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
 
+  // API: GET /api/listings
   router.get('/listings', requireRole('seller'), async (req, res) => {
     const user = currentUser(req)!;
     const r = await pool.query<ListingRow>(LISTING_SQL, [user.id, LISTED_LEAD, MAX_LISTINGS]);
@@ -78,6 +79,7 @@ export function listedRouter(ctx: AppContext): Router {
   });
 
   // FR-74 / SEC-106: the buyer's business name. Normalised by the schema; uniqueness by the DB index.
+  // API: PATCH /api/account
   router.patch('/account', requireRole('buyer'), async (req, res) => {
     const parsed = parseInput(accountUpdateSchema, req.body);
     if (!parsed.ok) return void res.status(400).json(parsed.error);
@@ -114,6 +116,7 @@ export function listedRouter(ctx: AppContext): Router {
   });
 
   // ARCH 16.6 / SEC-100: Waiting -> Scheduled with a new start > 15 min ahead by the DB clock.
+  // API: POST /api/auctions/:id/reschedule
   router.post('/auctions/:id/reschedule', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
     const parsed = parseInput(rescheduleSchema, req.body);
     if (!parsed.ok) return void res.status(400).json(parsed.error);

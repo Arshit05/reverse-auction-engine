@@ -1,16 +1,16 @@
 // T04: POST /login, POST /logout, GET /me (paths relative to /api).
 import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
-import { loginSchema } from '../../shared/schemas.ts';
-import type { ApiError, Id, Me, Role } from '../../shared/types.ts';
-import { writeAudit } from '../audit.ts';
-import { requireAuth } from '../auth/guards.ts';
-import { hashPassword, verifyPassword } from '../auth/password.ts';
+import { loginSchema } from '../../../shared/schemas.ts';
+import type { ApiError, Id, Me, Role } from '../../../shared/types.ts';
+import { writeAudit } from '../../audit.ts';
+import { requireAuth } from '../../auth/guards.ts';
+import { hashPassword, verifyPassword } from '../../auth/password.ts';
 import {
   currentUser, destroySession, regenerateSession, saveSession,
   sessionCookieName, sessionCookieOptions,
-} from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
+} from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
 
 interface UserRow { id: Id; email: string; role: Role; password_hash: string }
 
@@ -21,6 +21,7 @@ export function authRouter(ctx: AppContext): Router {
   let dummyHash: Promise<string> | undefined;
   const dummy = () => (dummyHash ??= hashPassword(randomBytes(24).toString('base64url')));
 
+  // API: POST /api/login
   router.post('/login', ...ctx.limits.login, async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return void res.status(400).json({ error: 'invalid_input' } satisfies ApiError);
@@ -49,6 +50,7 @@ export function authRouter(ctx: AppContext): Router {
     res.json({ id: user.id, email: user.email, role: user.role } satisfies Me);
   });
 
+  // API: POST /api/logout
   router.post('/logout', async (req, res) => {
     const endedSession = currentUser(req) ? req.sessionID : null;
     await destroySession(req);
@@ -58,6 +60,7 @@ export function authRouter(ctx: AppContext): Router {
     res.status(204).end();
   });
 
+  // API: GET /api/me
   router.get('/me', requireAuth, async (req, res) => {
     const user = currentUser(req);
     const found = await pool.query<Me & { display_name: string | null }>(

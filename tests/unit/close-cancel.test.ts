@@ -1,6 +1,6 @@
 // T07 pure rules: cancel state rule, reason length, HTTP status mapping.
 import { describe, expect, it } from 'vitest';
-import { statusFor } from '../../src/server/api/cancel.ts';
+import { statusFor } from '../../src/server/api/routes/cancel.ts';
 import { cancelDenial, isValidReason } from '../../src/server/engine/cancel.ts';
 import type { AuctionState } from '../../src/shared/types.ts';
 

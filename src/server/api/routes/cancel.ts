@@ -1,11 +1,11 @@
 // T07: POST /auctions/:id/cancel {reason} (paths relative to /api). Buyer owner only (FR-17).
 import { Router } from 'express';
-import { cancelSchema } from '../../shared/schemas.ts';
-import type { ApiError, ErrorCode } from '../../shared/types.ts';
-import { requireAuctionAccess } from '../auth/guards.ts';
-import { currentUser } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { cancelAuction } from '../engine/cancel.ts';
+import { cancelSchema } from '../../../shared/schemas.ts';
+import type { ApiError, ErrorCode } from '../../../shared/types.ts';
+import { requireAuctionAccess } from '../../auth/guards.ts';
+import { currentUser } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { cancelAuction } from '../../engine/cancel.ts';
 
 export function statusFor(error: ErrorCode): number {
   switch (error) {
@@ -22,6 +22,7 @@ const reasonError: ApiError = { error: 'invalid_input', fields: { reason: 'reaso
 export function cancelRouter(ctx: AppContext): Router {
   const router = Router();
 
+  // API: POST /api/auctions/:id/cancel
   router.post('/auctions/:id/cancel', requireAuctionAccess(ctx.pool, ['buyer']), async (req, res) => {
     const parsed = cancelSchema.safeParse(req.body);
     if (!parsed.success) return void res.status(400).json(reasonError);

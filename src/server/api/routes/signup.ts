@@ -1,18 +1,19 @@
 // T23: POST /signup (path relative to /api). Self sign-up for buyer or seller (SEC-080..085).
 import { Router } from 'express';
-import { SIGNUP_NOTICE_VERSION, signupSchema } from '../../shared/schemas.ts';
-import type { Id, Me, Role } from '../../shared/types.ts';
-import { writeAudit } from '../audit.ts';
-import { checkPasswordPolicy, hashPassword } from '../auth/password.ts';
-import { currentUser, regenerateSession, saveSession } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { withTransaction } from '../db.ts';
-import { parseInput, sendError } from './http.ts';
+import { SIGNUP_NOTICE_VERSION, signupSchema } from '../../../shared/schemas.ts';
+import type { Id, Me, Role } from '../../../shared/types.ts';
+import { writeAudit } from '../../audit.ts';
+import { checkPasswordPolicy, hashPassword } from '../../auth/password.ts';
+import { currentUser, regenerateSession, saveSession } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { withTransaction } from '../../db.ts';
+import { parseInput, sendError } from '../http.ts';
 
 export function signupRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
 
+  // API: POST /api/signup
   router.post('/signup', async (req, res) => {
     // 1. Schema: strict, role enum, notice acknowledged. Nothing here touches the database.
     const parsed = parseInput(signupSchema, req.body);

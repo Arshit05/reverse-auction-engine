@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { parseInput } from '../../src/server/api/http.ts';
 import {
   buyerJoinRequest, sellerAuctionStatus, sellerJoinRequest, type OwnRequestRow, type OwnerRequestRow,
-} from '../../src/server/api/join-requests.ts';
-import { listingStatus, sellerListing, type ListingRow } from '../../src/server/api/listed.ts';
+} from '../../src/server/api/routes/join-requests.ts';
+import { listingStatus, sellerListing, type ListingRow } from '../../src/server/api/routes/listed.ts';
 import { createUserLimiter } from '../../src/server/auth/user-limits.ts';
 import {
   accountUpdateSchema, auctionInputSchema, joinRequestSchema, normaliseDisplayName, rejectRequestSchema,

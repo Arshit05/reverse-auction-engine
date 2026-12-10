@@ -1,7 +1,7 @@
 // L02: notification helpers (SEC-102 allow-list, ARCH 16.7 dedupe keys) and the context event bus.
 import type { Pool } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
-import { notificationsQuerySchema } from '../../src/server/api/notifications.ts';
+import { notificationsQuerySchema } from '../../src/server/api/routes/notifications.ts';
 import { createContext, type UserEvent } from '../../src/server/context.ts';
 import { createLogger } from '../../src/server/logger.ts';
 import {

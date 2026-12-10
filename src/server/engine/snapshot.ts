@@ -9,7 +9,7 @@ import type {
   ApprovalStatus, AuctionState, BuyerSellerRow, BuyerSnapshot, FeedEntry, GetSnapshot, Id, Role,
   SellerRestrictedSnapshot, SellerSnapshot, Snapshot,
 } from '../../shared/types.ts';
-import { detailSql, ELIGIBLE_SQL, viaRequestSql } from '../api/setup-db.ts';
+import { detailSql, ELIGIBLE_SQL, viaRequestSql } from '../queries.ts';
 
 export const FEED_SIZE = 20;
 /** Live price data (L1, gap, next valid, feed) is shown to sellers only while bidding is possible. */

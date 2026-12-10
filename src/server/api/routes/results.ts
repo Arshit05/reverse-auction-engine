@@ -3,15 +3,15 @@
 //   GET  /auctions/:id/result                         buyer owner -> BuyerResult, invited seller -> SellerResult
 //   GET  /auctions/:id/export.csv                     buyer owner only (SEC-045)
 import { Router, type Response } from 'express';
-import { overrideSchema } from '../../shared/schemas.ts';
-import type { ErrorCode, OverrideDenial } from '../../shared/types.ts';
-import { requireAuctionAccess } from '../auth/guards.ts';
-import { currentUser } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { loadExportRows, toCsv } from '../engine/export.ts';
-import { overrideAward } from '../engine/override.ts';
-import { buyerResult, loadResultData, sellerResult } from '../engine/result.ts';
-import { parseInput, sendError } from './http.ts';
+import { overrideSchema } from '../../../shared/schemas.ts';
+import type { ErrorCode, OverrideDenial } from '../../../shared/types.ts';
+import { requireAuctionAccess } from '../../auth/guards.ts';
+import { currentUser } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { loadExportRows, toCsv } from '../../engine/export.ts';
+import { overrideAward } from '../../engine/override.ts';
+import { buyerResult, loadResultData, sellerResult } from '../../engine/result.ts';
+import { parseInput, sendError } from '../http.ts';
 
 /** Denials that concern the chosen seller; the rest concern the auction's state. */
 const TARGET_DENIALS: readonly string[] = ['same_winner', 'not_approved', 'no_bid', 'above_reserve'];
@@ -29,6 +29,7 @@ export function resultsRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
 
+  // API: POST /api/auctions/:id/override
   router.post('/auctions/:id/override', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
     const parsed = parseInput(overrideSchema, req.body);
     if (!parsed.ok) return void res.status(400).json(parsed.error);
@@ -43,6 +44,7 @@ export function resultsRouter(ctx: AppContext): Router {
     res.json(body);
   });
 
+  // API: GET /api/auctions/:id/result
   router.get('/auctions/:id/result', requireAuctionAccess(pool), async (req, res) => {
     const user = currentUser(req)!;
     const data = await loadResultData(pool, String(req.params.id));
@@ -55,6 +57,7 @@ export function resultsRouter(ctx: AppContext): Router {
     res.json(body);
   });
 
+  // API: GET /api/auctions/:id/export.csv
   router.get('/auctions/:id/export.csv', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
     const auctionId = String(req.params.id); // a UUID: checked by the guard
     const csv = toCsv(await loadExportRows(pool, auctionId));

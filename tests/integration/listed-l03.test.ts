@@ -11,7 +11,7 @@ import { createApp } from '../../src/server/app.ts';
 import { hashPassword } from '../../src/server/auth/password.ts';
 import type { Config } from '../../src/server/config.ts';
 import { createContext } from '../../src/server/context.ts';
-import { countEligible } from '../../src/server/api/setup-db.ts';
+import { countEligible } from '../../src/server/queries.ts';
 import { placeBid } from '../../src/server/engine/bid.ts';
 import { loadExportRows } from '../../src/server/engine/export.ts';
 import { loadResultData } from '../../src/server/engine/result.ts';

@@ -1,6 +1,6 @@
 // T19: sellers never see a reserve-related state name or field (FR-60, FR-61, SEC-031).
 import { describe, expect, it } from 'vitest';
-import { sellerHome } from '../../src/server/api/auctions.ts';
+import { sellerHome } from '../../src/server/api/routes/auctions.ts';
 import { loadAuctionData, snapshotFor, type AuctionData } from '../../src/server/engine/snapshot.ts';
 import { publish } from '../../src/server/realtime/broadcast.ts';
 import { sellerVisibleState } from '../../src/shared/rules.ts';

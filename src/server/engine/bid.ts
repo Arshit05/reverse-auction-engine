@@ -9,7 +9,7 @@ import { MAX_PAISE, MIN_PAISE, type Paise } from '../../shared/money.ts';
 import { applyExtension, nextValidBid, validateBid } from '../../shared/rules.ts';
 import { idSchema } from '../../shared/schemas.ts';
 import type { Actor, BidOutcome, BidRejectReason, Id, PlaceBid, Visibility } from '../../shared/types.ts';
-import { ELIGIBLE_SQL } from '../api/setup-db.ts';
+import { ELIGIBLE_SQL } from '../queries.ts';
 import { writeAudit } from '../audit.ts';
 import { withTransaction } from '../db.ts';
 

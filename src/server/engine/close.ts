@@ -9,7 +9,7 @@ import { idSchema } from '../../shared/schemas.ts';
 import type {
   AuctionState, CloseIfDue, Id, StartIfDue, StartOutcome, UserNotification, Visibility,
 } from '../../shared/types.ts';
-import { countEligible } from '../api/setup-db.ts';
+import { countEligible } from '../queries.ts';
 import { writeAudit } from '../audit.ts';
 import { withTransaction } from '../db.ts';
 import { addNotifications, dedupeKeys } from '../notifications.ts';

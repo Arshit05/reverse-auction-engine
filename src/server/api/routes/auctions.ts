@@ -1,19 +1,19 @@
 // T05: auction list, create, edit draft, publish, accept rules + T&C. Paths are relative to /api.
 import { Router, type Request } from 'express';
 import type pg from 'pg';
-import { sellerVisibleState } from '../../shared/rules.ts';
-import { acceptRulesSchema, auctionInputSchema, emptyBodySchema, startTimeSchema, type AuctionData } from '../../shared/schemas.ts';
+import { sellerVisibleState } from '../../../shared/rules.ts';
+import { acceptRulesSchema, auctionInputSchema, emptyBodySchema, startTimeSchema, type AuctionData } from '../../../shared/schemas.ts';
 import type {
   ApprovalStatus, AuctionState, AuctionTerms, BuyerAuctionItem, Id, SellerHomeItem, Visibility,
-} from '../../shared/types.ts';
-import { writeAudit } from '../audit.ts';
-import { requireAuctionAccess, requireAuth, requireRole } from '../auth/guards.ts';
-import { currentUser } from '../auth/session.ts';
-import type { AppContext } from '../context.ts';
-import { withTransaction } from '../db.ts';
-import { CURRENT_TC_VERSION, termsDocument, termsHash } from '../terms.ts';
-import { iso, parseInput, sendError } from './http.ts';
-import { ELIGIBLE_SQL, INVITED_SQL, REGISTERED_SQL, UNUSED_SQL } from './setup-db.ts';
+} from '../../../shared/types.ts';
+import { writeAudit } from '../../audit.ts';
+import { requireAuctionAccess, requireAuth, requireRole } from '../../auth/guards.ts';
+import { currentUser } from '../../auth/session.ts';
+import type { AppContext } from '../../context.ts';
+import { withTransaction } from '../../db.ts';
+import { CURRENT_TC_VERSION, termsDocument, termsHash } from '../../terms.ts';
+import { iso, parseInput, sendError } from '../http.ts';
+import { ELIGIBLE_SQL, INVITED_SQL, REGISTERED_SQL, UNUSED_SQL } from '../../queries.ts';
 
 export const MIN_INVITED_TO_PUBLISH = 3; // AR-14
 export const MAX_UNUSED_INVITES = 50; // SEC-089
@@ -90,6 +90,7 @@ export function auctionsRouter(ctx: AppContext): Router {
   const router = Router();
   const { pool } = ctx;
 
+  // API: GET /api/auctions
   router.get('/auctions', requireAuth, async (req, res) => {
     const user = currentUser(req)!;
     if (user.role === 'buyer') {
@@ -137,6 +138,7 @@ export function auctionsRouter(ctx: AppContext): Router {
     res.json({ view: 'seller', auctions: r.rows.map(sellerHome) });
   });
 
+  // API: POST /api/auctions
   router.post('/auctions', requireRole('buyer'), async (req, res) => {
     const parsed = parseInput(auctionInputSchema, req.body);
     if (!parsed.ok) return void res.status(400).json(parsed.error);
@@ -163,6 +165,7 @@ export function auctionsRouter(ctx: AppContext): Router {
   });
 
   // Draft only; replaces all terms (AR-12: terms never change once published).
+  // API: PATCH /api/auctions/:id
   router.patch('/auctions/:id', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
     const startOnly = parseInput(startTimeSchema, req.body);
     const parsed = startOnly.ok ? null : parseInput(auctionInputSchema, req.body);
@@ -198,6 +201,7 @@ export function auctionsRouter(ctx: AppContext): Router {
     res.status(204).end();
   });
 
+  // API: POST /api/auctions/:id/publish
   router.post('/auctions/:id/publish', requireAuctionAccess(pool, ['buyer']), async (req, res) => {
     const parsed = parseInput(emptyBodySchema, req.body);
     if (!parsed.ok) return void res.status(400).json(parsed.error);
@@ -242,6 +246,7 @@ export function auctionsRouter(ctx: AppContext): Router {
   });
 
   // FR-30: the text of this auction's terms version, for the invited seller.
+  // API: GET /api/auctions/:id/terms
   router.get('/auctions/:id/terms', requireAuctionAccess(pool, ['seller']), async (req, res) => {
     const r = await pool.query<{ tc_version: string }>('SELECT tc_version FROM auctions WHERE id = $1', [
       auctionId(req),
@@ -252,6 +257,7 @@ export function auctionsRouter(ctx: AppContext): Router {
   });
 
   // FR-25 / FR-30: rules + PLACEHOLDER T&C acceptance before the first bid; approval not required.
+  // API: POST /api/auctions/:id/accept-rules
   router.post('/auctions/:id/accept-rules', requireAuctionAccess(pool, ['seller']), async (req, res) => {
     const parsed = parseInput(acceptRulesSchema, req.body);
     if (!parsed.ok) return void res.status(400).json(parsed.error);

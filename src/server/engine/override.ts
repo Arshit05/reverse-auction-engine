@@ -5,7 +5,7 @@
 import { checkOverride } from '../../shared/rules.ts';
 import { idSchema } from '../../shared/schemas.ts';
 import type { AuctionState, ErrorCode, Id, OverrideAward, OverrideDenial } from '../../shared/types.ts';
-import { ELIGIBLE_SQL } from '../api/setup-db.ts';
+import { ELIGIBLE_SQL } from '../queries.ts';
 import { writeAudit } from '../audit.ts';
 import { withTransaction } from '../db.ts';
 import { isValidReason } from './cancel.ts';

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertDemoEnvironment, seedDemo } from '../../scripts/demo-seed.ts';
-import { hashInviteToken } from '../../src/server/api/invites.ts';
+import { hashInviteToken } from '../../src/server/api/routes/invites.ts';
 import { dropSchema, provisionSchema } from '../helpers/schema.ts';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
