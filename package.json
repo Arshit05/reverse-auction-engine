@@ -46,7 +46,7 @@
     "@types/react-dom": "19.3.0",
     "@types/supertest": "7.2.1",
     "@vitejs/plugin-react": "6.3.1",
-    "eslint": "9.39.5",
+    "eslint": "10.16.0",
     "eslint-plugin-react": "7.37.5",
     "eslint-plugin-security": "4.2.1",
     "supertest": "7.3.2",
