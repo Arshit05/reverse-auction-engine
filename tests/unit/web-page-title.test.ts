@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { describe, expect, it } from 'vitest';
 import { titleForPath } from '../../src/web/components/pageTitle.ts';
 

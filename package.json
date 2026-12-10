@@ -13,7 +13,6 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "playwright test",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
     "demo:cycle": "node --env-file-if-exists=.env scripts/demo-cycle.ts",
     "demo:seed": "node --env-file-if-exists=.env scripts/demo-seed.ts",
@@ -38,7 +37,6 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
-    "@playwright/test": "1.65.2",
     "@types/connect-pg-simple": "7.0.3",
     "@types/express": "5.0.6",
     "@types/express-session": "1.19.0",

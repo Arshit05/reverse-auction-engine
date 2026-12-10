@@ -4,7 +4,7 @@ In the app the product is called **Dippr** ("the lowest bid wins"); "Reverse Auc
 
 A web app where a buyer invites suppliers to a live, timed, reverse auction: the price only goes down, and the lowest valid bid at the close wins. Buyers see who bids what. Suppliers see only their own bids, their rank and the lowest price, never other suppliers' identities. Money is handled in whole paise, and every bid and award is recorded in an insert-only audit trail.
 
-**This package runs on one Windows computer for demonstration. It is not deployed anywhere.**
+**This is a demonstration build that runs on your own computer. It is not deployed anywhere.**
 
 ## Project structure
 
@@ -22,19 +22,31 @@ src/
   shared/            types, validation, money and auction rules used by both sides
 migrations/          database tables, applied in order
 scripts/             setup, migration and demo data
-tests/               unit, integration and manual browser checks (e2e/)
+tests/               unit and integration tests
 ```
 
 API reference: [src/server/api/README.md](src/server/api/README.md)
 
+## Run it on your own computer
+
+1. Install [Git](https://git-scm.com/downloads), [Node.js 24](https://nodejs.org/) and [PostgreSQL 17](https://www.postgresql.org/download/).
+2. Get the code:
+   ```
+   git clone https://github.com/Arshit05/reverse-auction-engine.git
+   cd reverse-auction-engine
+   ```
+3. Do the one-time setup: [Windows](#one-time-setup-windows) or [macOS and Linux](#one-time-setup-macos-and-linux).
+4. Start the app with `npm run dev` and open http://localhost:5173.
+5. Optional: follow the [demo walkthrough](#demo-walkthrough) to create sample data and run an auction.
+
 ## Prerequisites
 
-- Windows 10 or 11
+- Windows 10 or 11, macOS, or Linux
 - Node.js 24 (LTS). Check with `node -v`.
 - PostgreSQL 17, listening on `localhost:5432`, with a superuser (usually `postgres`) whose password you know.
 - Two browsers or browser profiles per supplier you want to test (see the walkthrough).
 
-## One-time setup (clean PC)
+## One-time setup (Windows)
 
 Open PowerShell in the repository folder. If `psql` is not on your PATH, add your PostgreSQL `bin` folder first (for example `$env:Path = "C:\Program Files\PostgreSQL\17\bin;$env:Path"`).
 
@@ -70,6 +82,39 @@ Optional, local development only: all local traffic comes from 127.0.0.1, so the
 
 `auction_owner` owns the database objects and is used only by `npm run migrate`. `auction_app` is what the server runs as, and it cannot change or delete the audit tables. The passwords exist only in `.env`.
 
+## One-time setup (macOS and Linux)
+
+Run these in a terminal in the repository folder. PostgreSQL must be running. The `psql` commands ask for the `postgres` user's password; if your installation has none, set one first.
+
+```bash
+# 1. Generate random passwords.
+owner=$(openssl rand -hex 24)
+app=$(openssl rand -hex 24)
+secret=$(openssl rand -hex 32)
+
+# 2. Create the databases, then the two roles.
+psql -U postgres -h localhost -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE auction_dev" -c "CREATE DATABASE auction_test"
+psql -U postgres -h localhost -d postgres -v ON_ERROR_STOP=1 -v owner_password="$owner" -v app_password="$app" -f scripts/setup-roles.sql
+
+# 3. Create .env (git-ignored).
+cat > .env <<EOF
+DATABASE_URL=postgres://auction_app:$app@localhost:5432/auction_dev
+MIGRATION_DATABASE_URL=postgres://auction_owner:$owner@localhost:5432/auction_dev
+TEST_DATABASE_URL=postgres://auction_app:$app@localhost:5432/auction_test
+TEST_MIGRATION_DATABASE_URL=postgres://auction_owner:$owner@localhost:5432/auction_test
+SESSION_SECRET=$secret
+APP_ORIGIN=http://localhost:5173
+PORT=3000
+NODE_ENV=development
+EOF
+
+# 4. Install dependencies and create the tables.
+npm ci
+npm run migrate
+```
+
+## After setup
+
 To use your own buyer instead of the demo data, create one (you are asked for the password twice; 12 or more characters):
 
 ```powershell
@@ -80,13 +125,7 @@ The display name is shown to suppliers on invite pages. Buyers and sellers can a
 
 ### If PostgreSQL is stopped
 
-PostgreSQL may not be a Windows service on this machine. If you see connection errors (`ECONNREFUSED`), start it:
-
-```powershell
-C:\dev\tools\pgsql\bin\pg_ctl.exe start -D C:\dev\pgdata -l C:\dev\pgdata.log
-```
-
-(Use your own install and data paths if different. A service install starts by itself.)
+If you see connection errors (`ECONNREFUSED`), start PostgreSQL: on Windows from the Services app (or `pg_ctl start -D <data folder>`), on macOS with `brew services start postgresql@17` for a Homebrew install, on Linux with `sudo systemctl start postgresql`.
 
 ## Running it
 
@@ -171,4 +210,4 @@ npm run lint
 npm test
 ```
 
-Tests create and drop their own throwaway schemas inside `auction_test`. Do not run two test runs at the same time. The files in `tests/e2e/` are standalone browser checks run by hand; they are not part of `npm test`.
+Tests create and drop their own throwaway schemas inside `auction_test`. Do not run two test runs at the same time.
